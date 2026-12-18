@@ -2,8 +2,9 @@ import { Canvas, useThree, useFrame } from '@react-three/fiber'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
 import * as T from 'three'
 import { clamp, stands, span, position, rows, type Selection, type State } from './seats'
-import { sectionOutline } from './sectionOutline'
-import { disposeGroup } from './chairs'
+import { sectionOutline, ticketOutlineColor } from './sectionOutline'
+import { createUnavailableMarker } from './unavailableMarker'
+import { disposeGroup, selectedChairChecks, stadiumBackrest } from './chairs'
 import { architecture, plaza } from './architecture'
 import { seating } from './bowl'
 import { field, match } from './field'
@@ -148,9 +149,20 @@ function Scene({
   const sectionPose = useMemo(() => focus ? position(focus) : null, [focus])
   const sectionStand = focus?.stand
   const sectionTier = focus ? rows[focus.row - 1].tier : 0
+  const ticketStand = booking && ticketSeats[0]?.stand
+  const ticketTier = ticketStand ? rows[ticketSeats[0].row - 1].tier : 0
   const outline = useMemo(() => sectionStand ? sectionOutline(sectionStand, sectionTier) : null, [sectionStand, sectionTier])
+  const ticketOutline = useMemo(() => ticketStand ? sectionOutline(ticketStand, ticketTier, ticketOutlineColor) : null, [ticketStand, ticketTier])
+  const focusHasTickets = !!ticketStand && sectionStand === ticketStand && sectionTier === ticketTier
+  const bookingPicker = !!booking
+  const ticketChecks = useMemo(() => bookingPicker ? selectedChairChecks(ticketSeats.map(position), stadiumBackrest) : null,
+    [bookingPicker, ticketSeats])
+  const unavailableMarker = useMemo(() => bookingPicker ? createUnavailableMarker() : null, [bookingPicker])
   useEffect(() => () => { if (outline) disposeGroup(outline.group) }, [outline])
-  useLayoutEffect(() => { invalidate() }, [outline, invalidate])
+  useEffect(() => () => { if (ticketOutline) disposeGroup(ticketOutline.group) }, [ticketOutline])
+  useEffect(() => () => { if (ticketChecks) disposeGroup(ticketChecks) }, [ticketChecks])
+  useEffect(() => () => unavailableMarker?.dispose(), [unavailableMarker])
+  useLayoutEffect(() => { invalidate() }, [outline, ticketOutline, focusHasTickets, invalidate])
   const model = useMemo(() => build(night, unavailable), [night, unavailable])
   const selection = useMemo(() => ({ stand, row, seat }), [stand, row, seat])
   const selected = useMemo(() => position(selection).point, [selection])
@@ -296,6 +308,7 @@ function Scene({
       if (booking && hovered) {
         onPreview(null)
         if (sectionPose) model.highlight(null)
+        unavailableMarker?.hide()
         invalidate()
       }
       if (firstPerson && hovered) {
@@ -305,7 +318,7 @@ function Scene({
       }
       if (preview.current) preview.current.hidden = true
       hovered = undefined
-      canvas.classList.remove('picking')
+      canvas.classList.remove('picking', 'seat-unavailable')
     }
     function choose(target: Selection, clicked: boolean) {
       // Preserve the orbit when hovering across stands. Only the stand
@@ -353,11 +366,13 @@ function Scene({
       hovered = target
       canvas.classList.add('picking')
       if (booking) {
+        const taken = booking.unavailable(target)
+        canvas.classList.toggle('seat-unavailable', taken)
+        if (taken) unavailableMarker?.show(seat, cam, h)
+        else unavailableMarker?.hide()
         onPreview(target)
-        if (sectionPose) {
-          model.highlight(target)
-          invalidate()
-        }
+        if (sectionPose) model.highlight(taken ? null : target)
+        invalidate()
       }
       else if (!firstPerson) choose(target, false)
     }
@@ -637,7 +652,10 @@ function Scene({
         Math.hypot(e.clientX - press.x, e.clientY - press.y) < 5
       ) {
         const target = hit(e)?.selection
-        if (target) choose(target, true)
+        if (target) {
+          if (booking?.unavailable(target)) hover(e)
+          choose(target, true)
+        }
       }
       press = undefined
       pointers.delete(e.pointerId)
@@ -709,6 +727,7 @@ function Scene({
     setDpr,
     maxDpr,
     model,
+    unavailableMarker,
     sectionPose, outline, sectionTier,
     focus,
     inputLocked,
@@ -718,7 +737,13 @@ function Scene({
     onPreview,
     booking,
   ])
-  return <><primitive object={model.group} />{outline && <primitive object={outline.group} />}</>
+  return <>
+    <primitive object={model.group} />
+    {outline && !focusHasTickets && <primitive object={outline.group} />}
+    {ticketOutline && <primitive object={ticketOutline.group} />}
+    {ticketChecks && <primitive object={ticketChecks} />}
+    {unavailableMarker && <primitive object={unavailableMarker.marker} />}
+  </>
 }
 
 export default function Viewer(props: Props) {

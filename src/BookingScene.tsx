@@ -3,9 +3,11 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type RefObjec
 import * as T from 'three'
 import Viewer, { panOrbit, type Controls, type OrbitPose } from './Viewer'
 import type { SeaterEvent } from './catalog'
-import { disposeGroup } from './chairs'
+import { disposeGroup, riverstageBackrest, selectedChairChecks, selectedChairColor } from './chairs'
 import { V } from './geometry'
 import { buildRiverstage } from './riverstage'
+import { sectionOutlineColor, ticketOutlineColor } from './sectionOutline'
+import { createUnavailableMarker } from './unavailableMarker'
 import { isUnavailable, keyOf, venues, type Seat } from './venues'
 
 export type ZoomControls = { zoom: (factor: number) => void; reset: () => void }
@@ -60,24 +62,32 @@ function StadiumPicker({ event, anchor, focus, seats, pose, pan, controls, onZoo
   )
 }
 
-function RiverstagePicker({ event, anchor, focus, selected, pose, pan, controls, onZoom, onPick, onHover, onLost }: Props) {
+function RiverstagePicker({ event, anchor, focus, seats, selected, pose, pan, controls, onZoom, onPick, onHover, onLost }: Props) {
   const { gl, camera, size, invalidate } = useThree()
   const model = useMemo(buildRiverstage, [])
   const callbacks = useRef({ onPick, onHover })
   useLayoutEffect(() => { callbacks.current = { onPick, onHover } }, [onPick, onHover])
   useEffect(() => () => disposeGroup(model.group), [model])
+  const ticketChecks = useMemo(() => selectedChairChecks(seats.map(venues.riverstage.pose), riverstageBackrest), [seats])
+  useEffect(() => () => disposeGroup(ticketChecks), [ticketChecks])
+  const unavailableMarker = useMemo(createUnavailableMarker, [])
+  useEffect(() => () => unavailableMarker.dispose(), [unavailableMarker])
   const section = focus?.stand
+  const ticketSection = seats[0]?.stand
   useLayoutEffect(() => {
-    for (const [stand, outline] of model.outlines) outline.visible = stand === section
+    for (const [stand, outline] of model.outlines) {
+      outline.visible = stand === section || stand === ticketSection
+      outline.material.color.set(stand === ticketSection ? ticketOutlineColor : sectionOutlineColor)
+    }
     const color = new T.Color()
     for (const [index, seat] of model.seats.entries()) {
-      color.set(selected.has(keyOf(seat)) ? '#29ec94' : isUnavailable(event, seat) ? '#6e7480'
+      color.set(selected.has(keyOf(seat)) ? selectedChairColor : isUnavailable(event, seat) ? '#6e7480'
         : seat.stand === section ? '#c2cdff' : '#a4aff6')
       model.chairs.setColorAt(index, color)
     }
     model.chairs.instanceColor!.needsUpdate = true
     invalidate()
-  }, [event, model, selected, section, invalidate])
+  }, [event, model, selected, section, ticketSection, invalidate])
 
   useLayoutEffect(() => {
     const canvas = gl.domElement
@@ -110,6 +120,7 @@ function RiverstagePicker({ event, anchor, focus, selected, pose, pan, controls,
     }
     function zoom(factor: number) {
       stopFlight()
+      hover(null)
       const next = T.MathUtils.clamp(current.zoom * factor, 0.7, 2.6)
       current.zoom = Math.abs(next - 1) < 1e-6 ? 1 : next
       onZoom(current.zoom !== 1)
@@ -125,12 +136,18 @@ function RiverstagePicker({ event, anchor, focus, selected, pose, pan, controls,
     function hover(seat: Seat | null) {
       if (hovered === seat) return
       hovered = seat
+      const taken = !!seat && isUnavailable(event, seat)
+      if (taken) unavailableMarker.show(venues.riverstage.pose(seat), camera as T.PerspectiveCamera, size.height)
+      else unavailableMarker.hide()
       canvas.classList.toggle('picking', !!seat)
+      canvas.classList.toggle('seat-unavailable', taken)
       callbacks.current.onHover(seat)
+      invalidate()
     }
     function down(e: PointerEvent) {
       if (flight !== undefined) return
       if (e.button !== 0) return
+      hover(null)
       const point = new T.Vector2(e.clientX, e.clientY)
       press = pointers.size === 0 ? point.clone() : undefined
       pointers.set(e.pointerId, point)
@@ -168,7 +185,10 @@ function RiverstagePicker({ event, anchor, focus, selected, pose, pan, controls,
       if (press && pointers.has(e.pointerId) && e.type === 'pointerup' &&
           Math.hypot(e.clientX - press.x, e.clientY - press.y) < 6) {
         const seat = hit(e.clientX, e.clientY)
-        if (seat) callbacks.current.onPick(seat)
+        if (seat) {
+          if (isUnavailable(event, seat)) hover(seat)
+          callbacks.current.onPick(seat)
+        }
       }
       pointers.delete(e.pointerId)
       press = undefined
@@ -214,6 +234,7 @@ function RiverstagePicker({ event, anchor, focus, selected, pose, pan, controls,
     canvas.addEventListener('webglcontextlost', onLost)
     return () => {
       stopFlight()
+      leave()
       controls.current = null
       canvas.removeEventListener('wheel', wheel)
       canvas.removeEventListener('pointerdown', down)
@@ -224,13 +245,15 @@ function RiverstagePicker({ event, anchor, focus, selected, pose, pan, controls,
       canvas.removeEventListener('pointerleave', leave)
       canvas.removeEventListener('webglcontextlost', onLost)
     }
-  }, [anchor.stand, camera, controls, focus, gl, invalidate, model, onLost, onZoom, pan, pose, size])
+  }, [anchor.stand, camera, controls, event, focus, gl, invalidate, model, onLost, onZoom, pan, pose, size, unavailableMarker])
 
   return (
     <>
       <hemisphereLight args={['#dae5ff', '#63706f', 2]} />
       <directionalLight position={[-20, 30, 10]} intensity={1.7} />
       <primitive object={model.group} />
+      <primitive object={ticketChecks} />
+      <primitive object={unavailableMarker.marker} />
     </>
   )
 }

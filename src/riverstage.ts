@@ -2,7 +2,6 @@ import * as T from 'three'
 import { chairGeometry } from './chairs'
 import { add, instances, random, Surface, V } from './geometry'
 import { rowSeats, venues, type Seat } from './venues'
-import { sectionOutlineColor } from './sectionOutline'
 
 export function buildRiverstage() {
   const group = new T.Group()
@@ -10,7 +9,7 @@ export function buildRiverstage() {
   const venue = venues.riverstage
   const chairs = instances(group, chairGeometry(), 180)
   const seats: Seat[] = []
-  const outlines = new Map<string, T.Group>()
+  const outlines = new Map<string, ReturnType<Surface['mesh']>>()
   const rand = random(854)
   const box = (width: number, height: number, depth: number, x: number, y: number, z: number, color: string, glow = false) => {
     const material = glow ? new T.MeshBasicMaterial({ color }) : new T.MeshStandardMaterial({ color, roughness: 0.86 })
@@ -33,12 +32,10 @@ export function buildRiverstage() {
     ]
     const boundary = new Surface()
     corners.forEach((point, index) => {
-      boundary.beam(point, corners[(index + 1) % corners.length], 0.12, sectionOutlineColor, 0.045)
+      boundary.beam(point, corners[(index + 1) % corners.length], 0.12, '#fff', 0.045)
     })
-    const outline = new T.Group()
-    boundary.mesh(outline, false, false)
+    const outline = boundary.mesh(group, false, false)
     outline.visible = false
-    group.add(outline)
     outlines.set(section.id, outline)
     for (let row = 1; row <= section.rows; row++) {
       for (const seat of rowSeats(venue, section.id, row)) {

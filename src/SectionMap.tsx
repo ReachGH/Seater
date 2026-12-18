@@ -17,10 +17,12 @@ function stadiumBlock(index: number, tier: number) {
   return `M${point(start, inner)} A${91 + inner} ${45 + inner} 0 0 1 ${point(end, inner)} L${point(end, outer)} A${91 + outer} ${45 + outer} 0 0 0 ${point(start, outer)}Z`
 }
 
-export default function SectionMap({ venue, section, tier, choose }: {
+export default function SectionMap({ venue, section, tier, ticketSection, ticketTier, choose }: {
   venue: SeaterEvent['venue']
   section: string
   tier: number
+  ticketSection: string | undefined
+  ticketTier: number
   choose: (id: string, tier: number) => void
 }) {
   const stadium = venue === 'stadium'
@@ -52,10 +54,13 @@ export default function SectionMap({ venue, section, tier, choose }: {
         const [inner, outer] = bands[level]
         const [x, y] = stadium ? point(index * span, (inner + outer) / 2) : [45 + index * 77, 96]
         const active = section === id && tier === level
+        const hasTickets = ticketSection === id && ticketTier === level
         const name = 'Section ' + label + (level ? ', ' + tierNames[level].toLowerCase() + ' tier' : '')
         return (
           <g key={key} className="map-section" data-tier={level} role="button"
             tabIndex={(focused ?? section + tier) === key ? 0 : -1} aria-label={name}
+            data-has-tickets={hasTickets || undefined}
+            aria-description={hasTickets ? 'Contains your selected seats' : undefined}
             aria-pressed={active} onFocus={() => setFocused(key)}
             onClick={() => choose(id, level)} onKeyDown={(event) => {
               if (event.key === 'Enter' || event.key === ' ') {
@@ -74,7 +79,7 @@ export default function SectionMap({ venue, section, tier, choose }: {
               const target = blocks.findIndex((block) => block.key === destination?.key)
               map.current?.querySelectorAll<SVGGElement>('.map-section')[target]?.focus()
             }}>
-            <title>{stadium ? label + ' · ' + tierNames[level] : name}</title>
+            <title>{stadium ? label + ' · ' + tierNames[level] : name}{hasTickets && ' · Your seats'}</title>
             {stadium ? <path d={stadiumBlock(index, level)} /> : <rect x={x - 34} y="57" width="68" height="77" rx="7" />}
             <text x={x} y={y} dy=".35em">{label}</text>
           </g>

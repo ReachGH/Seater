@@ -3,8 +3,9 @@ import { Surface } from './geometry'
 import { bowl, rowCount, rows, span, stands } from './seats'
 
 export const sectionOutlineColor = '#ffbf46'
+export const ticketOutlineColor = '#43ed9b'
 
-export function sectionOutline(stand: string, tier: number) {
+export function sectionOutline(stand: string, tier: number, color = sectionOutlineColor) {
   const group = new Group()
   const level = rows.slice(0, rowCount(stand)).filter((row) => row.tier === tier)
   const first = level[0]
@@ -21,7 +22,7 @@ export function sectionOutline(stand: string, tier: number) {
   const trace = (points: ReturnType<typeof bowl>[]) => {
     boundary.push(...points)
     for (let i = 1; i < points.length; i++) {
-      outline.beam(points[i - 1], points[i], 0.32, sectionOutlineColor, 0.09)
+      outline.beam(points[i - 1], points[i], 0.32, color, 0.09)
     }
   }
   for (const edge of [front, back]) {

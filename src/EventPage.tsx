@@ -476,9 +476,11 @@ export default function EventPage({ event }: { event: SeaterEvent }) {
                     <button className="plain-icon section-map-close" aria-label="Close section map" onClick={closeMap}><X /></button>
                   </div>
                   <SectionMap venue={event.venue} section={section.id} tier={activeTier}
+                    ticketSection={latest?.stand} ticketTier={quickTier}
                     choose={(id, tier) => changeSection(id, true, tier)} />
-                  {event.venue === 'stadium' && <div className="tier-key">
-                    {tierNames.map((name, tier) => <span key={name} data-tier={tier}>{name}</span>)}
+                  {(event.venue === 'stadium' || latest) && <div className="tier-key">
+                    {event.venue === 'stadium' && tierNames.map((name, tier) => <span key={name} data-tier={tier}>{name}</span>)}
+                    {latest && <span className="ticket-section-key">Your seats</span>}
                   </div>}
                 </section>
               )}

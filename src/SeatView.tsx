@@ -5,7 +5,7 @@ import * as T from 'three'
 import { architecture } from './architecture'
 import { seating } from './bowl'
 import type { SeaterEvent } from './catalog'
-import { addGlowingChairs, disposeGroup } from './chairs'
+import { addGlowingChairs, disposeGroup, riverstageBackrest } from './chairs'
 import { field } from './field'
 import { V } from './geometry'
 import { buildRiverstage } from './riverstage'
@@ -31,7 +31,7 @@ function riverstage(selectedSeats: Seat[]) {
     if (visibleSeats.has(keyOf(seat))) chairs.setMatrixAt(index, zero)
   }
   chairs.instanceMatrix.needsUpdate = true
-  addGlowingChairs(group, chairs.geometry, selectedSeats.map(venues.riverstage.pose))
+  addGlowingChairs(group, chairs.geometry, selectedSeats.map(venues.riverstage.pose), riverstageBackrest)
   return group
 }
 

@@ -123,10 +123,14 @@
 .map-section[data-tier="2"] path, .tier-key [data-tier="2"]::before { fill: #dcf0e9; background: #dcf0e9; }
 .map-section[aria-pressed=true] :is(path,rect) { fill: #ffca60; stroke: #9a5700; stroke-width: 1.5px; }
 .map-section[aria-pressed=true] text { fill: #2d2009; }
+.map-section[data-has-tickets] :is(path,rect) { fill: #087451; stroke: #064d38; stroke-width: 1.5px; }
+.map-section[data-has-tickets] text { fill: white; }
+.map-section[data-has-tickets][aria-pressed=true] :is(path,rect) { stroke: #ffb933; stroke-width: 2px; }
 .map-section:focus-visible :is(path,rect) { stroke: #4936db; stroke-width: 2px; }
-.tier-key { display: flex; gap: 12px; justify-content: center; padding: 3px 0 7px; color: var(--muted); font-size: 11px; font-weight: 750; }
+.tier-key { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: center; padding: 3px 0 7px; color: var(--muted); font-size: 11px; font-weight: 750; }
 .tier-key span { display: inline-flex; align-items: center; gap: 4px; }
 .tier-key span::before { content: ''; width: 11px; height: 11px; border-radius: 3px; background: #edebff; border: 1px solid #c8c1f4; }
+.tier-key .ticket-section-key::before { background: #087451; border-color: #064d38; }
 .section-select {
   display: inline-flex; align-items: center; gap: 8px; padding-left: 12px; position: relative;
   border: 1px solid var(--line); border-radius: 11px; font-size: 13px; font-weight: 750; min-height: 44px;
