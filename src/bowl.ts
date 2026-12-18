@@ -16,6 +16,8 @@ import {
   type Selection,
   type State,
 } from './seats'
+import { isSold } from './ticketing'
+import { addGlowingChairs } from './chairs'
 
 // The upper deck stops short of the two ends. All of its detailing
 // follows the same arc limits as the selectable seats.
@@ -35,6 +37,7 @@ function arcs(tier: number, draw: (a: number, b: number, n: number) => void) {
 
 type Spectator = { target: SeatTarget; shirt: string; skin: string; scale: number }
 type SeatTarget = {
+  baseColor: string
   center: P
   point: P
   yaw: number
@@ -260,7 +263,7 @@ function aisleStairs(concrete: Surface, lower: (typeof rows)[number], upper: (ty
   }
 }
 
-export function seating(group: T.Group, night: boolean) {
+export function seating(group: T.Group, night: boolean, unavailableSeat = isSold, solidSeats = false) {
   const concrete = new Surface()
   const randomSeat = random(370)
   const { geometry, halo, labelEdges } = chairModel()
@@ -277,7 +280,17 @@ export function seating(group: T.Group, night: boolean) {
   const rightHinge = V(0.22, mountHeight, 0.2)
   panels.quad(leftHinge, rightHinge, V(0.22, 0.85, 0.29), V(-0.22, 0.85, 0.29), '#ffffff')
   panels.quad(leftHinge, rightHinge, V(0.22, 0.4, -0.24), V(-0.22, 0.4, -0.24), '#ffffff')
-  const distant = mergeVertices(panels.geometry())
+  const profile = new T.Shape()
+  profile.moveTo(-0.24, 0.34)
+  profile.lineTo(0.21, 0.34)
+  profile.lineTo(0.30, 0.85)
+  profile.lineTo(0.23, 0.86)
+  profile.lineTo(0.13, 0.43)
+  profile.lineTo(-0.24, 0.43)
+  profile.closePath()
+  const distant = solidSeats
+    ? new T.ExtrudeGeometry(profile, { depth: 0.44, bevelEnabled: false }).rotateY(-Math.PI / 2).translate(0.22, 0, 0)
+    : mergeVertices(panels.geometry())
   const batches = new Map<string, T.InstancedMesh>()
   for (const stand of stands) {
     let capacity = 0
@@ -296,6 +309,7 @@ export function seating(group: T.Group, night: boolean) {
   const targets: SeatTarget[] = []
   const offsets = rows.map(() => new Map<string, number>())
   const people: Spectator[] = []
+  const unavailable = '#667583'
   const lower = ['#008cd9', '#11a4ec', '#0e96de', '#068ada', '#c5ecff']
   const middle = ['#239ed8', '#7dcff1', '#1686ce', '#cdecff', '#f3f6fa']
   const upper = ['#40acd9', '#f3f7fa', '#d93851', '#0077c0', '#dbe9f3', '#169cc6', '#27a0ce']
@@ -382,7 +396,12 @@ export function seating(group: T.Group, night: boolean) {
       for (let seat = 1; seat <= n; seat++) {
         const selection = { stand, row: j + 1, seat }
         const { point, yaw } = position(selection)
+        const w = randomSeat()
+        const palette = tier === 0 ? lower : tier === 1 ? middle : upper
+        const shade = tier === 0 ? (w > 0.96 ? 4 : Math.floor(w * 4)) : Math.floor(w * palette.length)
+        const baseColor = unavailableSeat(selection) ? unavailable : palette[shade]
         const target = {
+          baseColor,
           selection,
           point,
           yaw,
@@ -393,10 +412,7 @@ export function seating(group: T.Group, night: boolean) {
           person: -1,
         }
         targets.push(target)
-        const w = randomSeat()
-        const palette = tier === 0 ? lower : tier === 1 ? middle : upper
-        const shade = tier === 0 ? (w > 0.96 ? 4 : Math.floor(w * 4)) : Math.floor(w * palette.length)
-        add(batch, point, yaw, palette[shade])
+        add(batch, point, yaw, baseColor)
         if (randomSeat() < 0.81)
           people.push({
             target,
@@ -494,12 +510,32 @@ export function seating(group: T.Group, night: boolean) {
     for (const { mesh, index, matrix } of hidden) update(mesh, index, matrix)
     hidden.length = 0
   }
-  function highlight(selection: Selection | null) {
+  function getTarget({ stand, row, seat }: Selection) {
+    return targets[offsets[row - 1].get(stand)! + seat - 1]
+  }
+  function glowTickets(seats: Selection[]) {
+    const glowing = seats.map(getTarget)
+    for (const seat of glowing) {
+      if (seat.detail >= 0) hide(detailed, seat.detail)
+      else hide(seat.batch, seat.index)
+    }
+    addGlowingChairs(group, geometry, glowing)
+  }
+  let focused: SeatTarget | undefined
+  function updateHalo() {
+    const inOrder = focused !== undefined && tickets.has(focused)
+    halo.material.color.set(inOrder ? ticketColor : '#ffdb22')
+    halo.material.emissive.set(inOrder ? '#0a6d48' : '#ffc900')
+    for (const spill of halo.children) spill.visible = !inOrder
+  }
+  function highlight(selection: Selection | null, preview = false) {
     restore()
+    focused = undefined
     halo.visible = selection !== null
     if (!selection) return
-    const { stand, row, seat } = selection
-    const target = targets[offsets[row - 1].get(stand)! + seat - 1]
+    const target = getTarget(selection)
+    if (!preview) focused = target
+    updateHalo()
     if (target.detail >= 0) hide(detailed, target.detail)
     else hide(target.batch, target.index)
     if (crowd.group.visible) crowd.clearSeat(target, hide)
@@ -509,6 +545,47 @@ export function seating(group: T.Group, night: boolean) {
   const nearby: SeatTarget[] = []
   const matrix = new T.Matrix4()
   const color = new T.Color()
+  const ticketColor = new T.Color('#29ec94')
+  const sectionColor = new T.Color('#83e3ff')
+  let tickets = new Set<SeatTarget>()
+  let sectionSeats = new Set<SeatTarget>()
+  function paint(mesh: T.InstancedMesh, index: number, shade: T.Color) {
+    mesh.setColorAt(index, shade)
+    const buffer = mesh.instanceColor!
+    buffer.addUpdateRange(index * buffer.itemSize, buffer.itemSize)
+    buffer.needsUpdate = true
+  }
+  function paintSeat(target: SeatTarget) {
+    const shade = tickets.has(target) ? ticketColor : color.set(target.baseColor)
+    if (shade !== ticketColor && sectionSeats.has(target) && target.baseColor !== unavailable) {
+      shade.lerp(sectionColor, 0.48)
+    }
+    paint(target.batch, target.index, shade)
+    if (target.detail >= 0) paint(detailed, target.detail, shade)
+  }
+  function repaintChanged(previous: Set<SeatTarget>, next: Set<SeatTarget>) {
+    for (const target of previous) if (!next.has(target)) paintSeat(target)
+    for (const target of next) if (!previous.has(target)) paintSeat(target)
+  }
+  function markTickets(seats: Selection[]) {
+    const previous = tickets
+    tickets = new Set(seats.map(getTarget))
+    repaintChanged(previous, tickets)
+    updateHalo()
+  }
+  function markSection(stand: string | undefined, tier: number) {
+    const previous = sectionSeats
+    sectionSeats = new Set()
+    if (stand) {
+      rows.forEach((row, index) => {
+        const start = offsets[index].get(stand)
+        if (row.tier !== tier || start === undefined) return
+        const total = count(stand, index + 1)
+        for (let seat = 0; seat < total; seat++) sectionSeats.add(targets[start + seat])
+      })
+    }
+    repaintChanged(previous, sectionSeats)
+  }
   const neighborhood = new T.Sphere(V(), detailRadius)
   let lastSeat: P | null = null
   detailed.visible = false
@@ -559,6 +636,9 @@ export function seating(group: T.Group, night: boolean) {
       terraces,
     ),
     highlight,
+    markTickets,
+    markSection,
+    glowTickets,
     chairDetail,
     labelEdges,
   }

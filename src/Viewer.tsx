@@ -1,7 +1,9 @@
 import { Canvas, useThree, useFrame } from '@react-three/fiber'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
 import * as T from 'three'
-import { clamp, stands, span, position, type Selection, type State } from './seats'
+import { clamp, stands, span, position, rows, type Selection, type State } from './seats'
+import { sectionOutline } from './sectionOutline'
+import { disposeGroup } from './chairs'
 import { architecture, plaza } from './architecture'
 import { seating } from './bowl'
 import { field, match } from './field'
@@ -20,9 +22,18 @@ const movementKeys = {
   shift: 'down',
 } as const
 export type Direction = (typeof movementKeys)[keyof typeof movementKeys]
+export type OrbitPose = { yaw: number; pitch: number; zoom: number; offset?: T.Vector3 }
+
+export function panOrbit(pose: OrbitPose, camera: T.PerspectiveCamera, dx: number, dy: number, distance: number, height: number) {
+  const scale = 2 * distance / pose.zoom * Math.tan(T.MathUtils.degToRad(camera.fov / 2)) / Math.max(height, 1)
+  pose.offset ??= V()
+  pose.offset.add(V(-dx, dy, 0).applyQuaternion(camera.quaternion).multiplyScalar(scale))
+  pose.offset.clampLength(0, distance * 2)
+}
 export type Controls = {
   zoom: (factor: number) => void
   reset: () => void
+  resetZoom: () => void
   move: (direction: Direction, source: string, active: boolean) => void
 }
 type Props = {
@@ -31,9 +42,18 @@ type Props = {
   marker: RefObject<HTMLButtonElement | null>
   preview: RefObject<HTMLDivElement | null>
   inputLocked: () => boolean
+  ticketSeats: Selection[]
   onMoving: (moving: boolean) => void
+  onZoomChange: (zoomed: boolean) => void
   onPreview: (selection: Selection | null) => void
-  onSeat: (selection: Selection, enter: boolean) => void
+  onSeat: (selection: Selection, clicked: boolean) => void
+  booking?: {
+    pose: RefObject<OrbitPose | null>
+    focus: Selection | null
+    pan: RefObject<boolean>
+    unavailable: (seat: Selection) => boolean
+    onLost: () => void
+  }
 }
 
 function createLastSeatMarker() {
@@ -69,7 +89,7 @@ function createLastSeatMarker() {
   return marker
 }
 
-function build(night: boolean) {
+function build(night: boolean, unavailable?: (seat: Selection) => boolean) {
   const group = new T.Group()
   const ambient = new T.HemisphereLight(
     night ? '#bacfff' : '#f5f9ff',
@@ -107,25 +127,35 @@ function build(night: boolean) {
   plaza(group, night)
   const shell = architecture(group, night)
   field(group, night)
-  const { crowd, pick, highlight, chairDetail, labelEdges } = seating(group, night)
+  const { crowd, pick, highlight, chairDetail, labelEdges, markTickets, markSection } = seating(group, night, unavailable, !!unavailable)
   const players = match()
   const lastSeatMarker = createLastSeatMarker()
   group.add(crowd.group, players.group, lastSeatMarker)
-  return { group, crowd, players, sun, shell, pick, highlight, chairDetail, labelEdges, lastSeatMarker }
+  return { group, crowd, players, sun, shell, pick, highlight, chairDetail, labelEdges, lastSeatMarker, markTickets, markSection }
 }
 
-function Scene({ state, controls, marker, preview, inputLocked, onMoving, onSeat, onPreview }: Props) {
+function Scene({
+  state, controls, marker, preview, inputLocked, ticketSeats, onMoving, onZoomChange, onSeat, onPreview, booking,
+}: Props) {
   const { gl, camera, size, invalidate, setDpr } = useThree()
   const cam = camera as T.PerspectiveCamera
   const { stand, row, seat, view, night, lastSeated } = state
   const inside = view === 'seat'
   const free = view === 'free'
   const firstPerson = inside || free
-  const model = useMemo(() => build(night), [night])
+  const unavailable = booking?.unavailable
+  const focus = booking?.focus
+  const sectionPose = useMemo(() => focus ? position(focus) : null, [focus])
+  const sectionStand = focus?.stand
+  const sectionTier = focus ? rows[focus.row - 1].tier : 0
+  const outline = useMemo(() => sectionStand ? sectionOutline(sectionStand, sectionTier) : null, [sectionStand, sectionTier])
+  useEffect(() => () => { if (outline) disposeGroup(outline.group) }, [outline])
+  useLayoutEffect(() => { invalidate() }, [outline, invalidate])
+  const model = useMemo(() => build(night, unavailable), [night, unavailable])
   const selection = useMemo(() => ({ stand, row, seat }), [stand, row, seat])
   const selected = useMemo(() => position(selection).point, [selection])
   const eye = useMemo(() => selected.clone().add(V(0, 1.21, 0)), [selected])
-  const pose = useRef({ yaw: 0, pitch: 0, zoom: 1 })
+  const pose = useRef<OrbitPose>(booking?.pose.current ?? { yaw: 0, pitch: 0, zoom: 1 })
   const freeEye = useRef(V())
   const seatRef = useRef({ stand, selected, selection, eye })
   const maxDpr = Math.min(window.devicePixelRatio, 1.75, Math.sqrt(2600000 / (size.width * size.height)))
@@ -144,7 +174,7 @@ function Scene({ state, controls, marker, preview, inputLocked, onMoving, onSeat
     [model],
   )
 
-  const occupiedSeat = inside ? selected : null
+  const occupiedSeat = inside ? selected : sectionPose?.point ?? null
   useLayoutEffect(() => {
     model.chairDetail(occupiedSeat)
     model.crowd.group.visible = state.crowd
@@ -152,9 +182,17 @@ function Scene({ state, controls, marker, preview, inputLocked, onMoving, onSeat
     invalidate()
   }, [occupiedSeat, state.crowd, model, invalidate])
   useLayoutEffect(() => {
-    model.highlight(free ? null : selection)
+    model.highlight(free || booking ? null : selection)
     invalidate()
-  }, [model, selection, view, free, state.crowd, invalidate])
+  }, [model, selection, view, free, booking, state.crowd, invalidate])
+  useLayoutEffect(() => {
+    model.markTickets(ticketSeats)
+    invalidate()
+  }, [model, ticketSeats, invalidate])
+  useLayoutEffect(() => {
+    model.markSection(sectionStand, sectionTier)
+    invalidate()
+  }, [model, sectionStand, sectionTier, invalidate])
   useLayoutEffect(() => {
     const pin = model.lastSeatMarker
     pin.visible = free && !!lastSeated
@@ -193,11 +231,11 @@ function Scene({ state, controls, marker, preview, inputLocked, onMoving, onSeat
   useLayoutEffect(() => {
     seatRef.current = { stand, selected, selection, eye }
     const canvas = gl.domElement
-    if (canvas.dataset.mode !== view || free) return
+    if (canvas.dataset.mode !== view || free || booking) return
     if (inside || canvas.dataset.stand !== stand) controls.current?.reset()
     else projectMarker()
     canvas.dataset.stand = stand
-  }, [stand, selected, selection, eye, inside, free, view, gl, controls, projectMarker])
+  }, [stand, selected, selection, eye, inside, free, view, gl, controls, projectMarker, booking])
 
   useLayoutEffect(() => {
     const canvas = gl.domElement
@@ -205,7 +243,38 @@ function Scene({ state, controls, marker, preview, inputLocked, onMoving, onSeat
     const mobile = w <= 800 || h <= 590
     const landscape = mobile && h < 540
     const fit = Math.min((mobile ? w * 0.987 : w - 408) / 393, (h - (mobile ? 205 : 175)) / 280)
-    const distance = (1.96 * h) / Math.max(0.45, fit)
+    const sectionFov = w < 600 ? 55 : 40
+    const sectionPitch = sectionTier === 2 ? 0.29 : sectionTier === 1 ? 0.48 : 0.68
+    const sectionView = outline && fitSection(outline)
+    const distance = sectionView ? sectionView.distance
+      : booking ? Math.max(640, 760 * h / Math.max(w, 1)) : (1.96 * h) / Math.max(0.45, fit)
+    const targetCentre = outline?.target ?? V(0, 4, 0)
+    function fitSection({ boundary, target, yaw }: NonNullable<ReturnType<typeof sectionOutline>>) {
+      const halfHeight = Math.tan(T.MathUtils.degToRad(sectionFov / 2)) * 0.76
+      const halfWidth = halfHeight * w / Math.max(h, 1)
+      const ray = new T.Raycaster()
+      const frame = new T.PerspectiveCamera()
+      function atPitch(pitch: number) {
+        const direction = V().setFromSphericalCoords(1, Math.PI / 2 - pitch, yaw)
+        frame.position.copy(target).add(direction)
+        frame.lookAt(target)
+        const inverse = frame.quaternion.clone().invert()
+        let distance = 24
+        for (const point of boundary) {
+          const p = point.clone().sub(target).applyQuaternion(inverse)
+          distance = Math.max(distance, p.z + Math.max(Math.abs(p.x) / halfWidth, Math.abs(p.y) / halfHeight) + 1)
+        }
+        return { yaw, pitch, distance, direction }
+      }
+      for (const pitch of [sectionPitch, sectionPitch * 0.66]) {
+        const view = atPitch(pitch)
+        const { distance, direction } = view
+        ray.far = distance
+        ray.set(target.clone().addScaledVector(direction, distance), direction.negate())
+        if (ray.intersectObject(model.shell, false).length === 0) return view
+      }
+      return atPitch(0.08)
+    }
     let settle: number | undefined
     let flight: number | undefined
     const destination = new T.PerspectiveCamera()
@@ -221,9 +290,14 @@ function Scene({ state, controls, marker, preview, inputLocked, onMoving, onSeat
         (2 * (e.clientX - rect.left)) / rect.width - 1,
         1 - (2 * (e.clientY - rect.top)) / rect.height,
       )
-      return model.pick(pointer, cam, model.shell, view)
+      return model.pick(pointer, cam, model.shell, sectionPose ? 'seat' : view)
     }
     function clearHover() {
+      if (booking && hovered) {
+        onPreview(null)
+        if (sectionPose) model.highlight(null)
+        invalidate()
+      }
       if (firstPerson && hovered) {
         if (inside) onPreview(null)
         model.highlight(free ? null : seatRef.current.selection)
@@ -233,11 +307,11 @@ function Scene({ state, controls, marker, preview, inputLocked, onMoving, onSeat
       hovered = undefined
       canvas.classList.remove('picking')
     }
-    function choose(target: Selection, enter: boolean) {
+    function choose(target: Selection, clicked: boolean) {
       // Preserve the orbit when hovering across stands. Only the stand
       // selector and map should automatically reframe the overview.
-      canvas.dataset.stand = target.stand
-      onSeat(target, enter)
+      if (!booking) canvas.dataset.stand = target.stand
+      onSeat(target, clicked)
     }
     function hover(e: PointerEvent) {
       const seat = hit(e)
@@ -246,7 +320,7 @@ function Scene({ state, controls, marker, preview, inputLocked, onMoving, onSeat
       if (target === hovered) return
       if (firstPerson) {
         if (inside) onPreview(target)
-        model.highlight(target)
+        model.highlight(target, true)
         invalidate()
       }
       if (firstPerson && preview.current) {
@@ -278,11 +352,18 @@ function Scene({ state, controls, marker, preview, inputLocked, onMoving, onSeat
       }
       hovered = target
       canvas.classList.add('picking')
-      if (!firstPerson) choose(target, false)
+      if (booking) {
+        onPreview(target)
+        if (sectionPose) {
+          model.highlight(target)
+          invalidate()
+        }
+      }
+      else if (!firstPerson) choose(target, false)
     }
-    const overviewX = mobile ? 0 : -131
-    const overviewY = mobile && !landscape ? 6 : landscape ? 3 : 0
-    const near = firstPerson ? 0.075 : 3
+    const overviewX = booking || mobile ? 0 : -131
+    const overviewY = booking ? 0 : mobile && !landscape ? 6 : landscape ? 3 : 0
+    const near = firstPerson || sectionPose ? 0.075 : 3
     const offsetX = firstPerson ? 0 : overviewX
     const offsetY = firstPerson ? 0 : overviewY
     function resolveDestination() {
@@ -294,9 +375,11 @@ function Scene({ state, controls, marker, preview, inputLocked, onMoving, onSeat
         destination.fov = free ? fieldOfView : fieldOfView / zoom
       } else {
         destination.position.setFromSphericalCoords(distance / zoom, Math.PI / 2 - pitch, yaw)
-        destination.position.y += 4
-        destination.lookAt(0, 4, 0)
-        destination.fov = 29
+        const centre = targetCentre.clone()
+        if (pose.current.offset) centre.add(pose.current.offset)
+        destination.position.add(centre)
+        destination.lookAt(centre)
+        destination.fov = outline ? sectionFov : 29
       }
     }
     function renderCamera(fov: number) {
@@ -307,6 +390,10 @@ function Scene({ state, controls, marker, preview, inputLocked, onMoving, onSeat
       cam.updateProjectionMatrix()
       cam.updateMatrixWorld()
       canvas.dataset.eye = cam.position.toArray().join(',')
+      if (booking) {
+        canvas.dataset.rotation = cam.quaternion.toArray().join(',')
+        canvas.dataset.fov = String(fov)
+      }
       if (!firstPerson) projectMarker()
       invalidate()
     }
@@ -324,6 +411,7 @@ function Scene({ state, controls, marker, preview, inputLocked, onMoving, onSeat
     }
     function draw(moving = false) {
       stopFlight()
+      if (booking) booking.pose.current = pose.current
       resolveDestination()
       finishCamera()
       window.clearTimeout(settle)
@@ -334,7 +422,7 @@ function Scene({ state, controls, marker, preview, inputLocked, onMoving, onSeat
           invalidate()
         }, 160)
     }
-    function fly(zooming = false) {
+    function fly() {
       if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
         draw()
         return
@@ -351,8 +439,8 @@ function Scene({ state, controls, marker, preview, inputLocked, onMoving, onSeat
         Math.sin(toOrbit.theta - fromOrbit.theta),
         Math.cos(toOrbit.theta - fromOrbit.theta),
       )
-      const duration = zooming ? 240 : clamp(300 + Math.sqrt(travel) * 47, 320, 1500)
-      const lift = zooming || !inside ? 0 : clamp((travel - 2) * 0.09, 0, 24)
+      const duration = booking ? 460 : clamp(300 + Math.sqrt(travel) * 47, 320, 1500)
+      const lift = inside ? clamp((travel - 2) * 0.09, 0, 24) : 0
       const mix = T.MathUtils.lerp
       stopFlight()
       stopMovement()
@@ -373,7 +461,7 @@ function Scene({ state, controls, marker, preview, inputLocked, onMoving, onSeat
           stopFlight()
           return
         }
-        if (!firstPerson) {
+        if (!firstPerson && !booking) {
           cam.position
             .setFromSphericalCoords(
               mix(fromOrbit.radius, toOrbit.radius, t),
@@ -394,15 +482,25 @@ function Scene({ state, controls, marker, preview, inputLocked, onMoving, onSeat
     function reset(animate = true) {
       clearHover()
       stopMovement()
+      setZoomLevel(1)
       const { stand } = seatRef.current
       const eye = free ? freeEye.current.set(42, 9, 61) : seatRef.current.eye
       pose.current = firstPerson
         ? { yaw: Math.atan2(eye.x, eye.z), pitch: -Math.atan2(eye.y, Math.hypot(eye.x, eye.z)), zoom: 1 }
+        : sectionView ? { yaw: sectionView.yaw, pitch: sectionView.pitch, zoom: 1 }
         : { yaw: Math.PI + 0.56 - (stands.indexOf(stand) - 4) * span, pitch: 0.665, zoom: 1 }
+      if (booking) booking.pose.current = pose.current
       if (animate && !free) fly()
       else draw()
     }
-    function zoom(factor: number, direct = false) {
+    function setZoomLevel(level: number) {
+      const previous = pose.current.zoom
+      if (level === previous) return false
+      pose.current.zoom = level
+      if (previous === 1 || level === 1) onZoomChange(level !== 1)
+      return true
+    }
+    function zoom(factor: number) {
       if (inputLocked()) return
       if (free) {
         // Use the same travel per proportional step for wheel, pinch and buttons.
@@ -412,12 +510,15 @@ function Scene({ state, controls, marker, preview, inputLocked, onMoving, onSeat
         if (cam.position.equals(freeEye.current)) return
       } else {
         const zoom = clamp(pose.current.zoom * factor, inside ? 0.78 : 0.63, inside ? 2.6 : 3.25)
-        if (zoom === pose.current.zoom) return
-        pose.current.zoom = zoom
+        if (!setZoomLevel(Math.abs(zoom - 1) < 1e-6 ? 1 : zoom)) return
       }
       clearHover()
-      if (direct) draw(true)
-      else fly(true)
+      draw(true)
+    }
+    function resetZoom() {
+      if (free || inputLocked() || !setZoomLevel(1)) return
+      clearHover()
+      draw()
     }
     const held = new Map<string, Direction>()
     const motion = V()
@@ -484,21 +585,21 @@ function Scene({ state, controls, marker, preview, inputLocked, onMoving, onSeat
       event.preventDefault()
       setDirection(direction, event.code || key, down)
     }
-    controls.current = { reset, zoom, move: setDirection }
+    controls.current = { reset, resetZoom, zoom, move: setDirection }
     const pointers = new Map<number, T.Vector2>()
     const gap = () => {
       const [a, b] = Array.from(pointers.values())
       return a.distanceTo(b)
     }
     function down(e: PointerEvent) {
-      if (inputLocked()) return
+      if (inputLocked() || (booking && flight !== undefined)) return
       clearHover()
       press = !pointers.size && e.button === 0 ? new T.Vector2(e.clientX, e.clientY) : undefined
       canvas.setPointerCapture(e.pointerId)
       pointers.set(e.pointerId, new T.Vector2(e.clientX, e.clientY))
     }
     function move(e: PointerEvent) {
-      if (inputLocked()) return
+      if (inputLocked() || (booking && flight !== undefined)) return
       const prev = pointers.get(e.pointerId)
       if (!prev) {
         if (!e.buttons && !pointers.size && !held.size && e.pointerType !== 'touch') hover(e)
@@ -511,10 +612,15 @@ function Scene({ state, controls, marker, preview, inputLocked, onMoving, onSeat
         dy = e.clientY - prev.y
       prev.set(e.clientX, e.clientY)
       if (before) {
-        zoom(gap() / before, true)
+        zoom(gap() / before)
         return
       }
       const p = pose.current
+      if (booking && ((sectionPose && booking.pan.current) || e.shiftKey || (e.buttons & 2))) {
+        panOrbit(p, cam, dx, dy, distance, h)
+        draw(true)
+        return
+      }
       p.yaw += dx * (firstPerson ? 0.0029 / p.zoom : -0.005)
       p.pitch = clamp(
         p.pitch + dy * (firstPerson ? 0.0029 / p.zoom : 0.004),
@@ -531,7 +637,7 @@ function Scene({ state, controls, marker, preview, inputLocked, onMoving, onSeat
         Math.hypot(e.clientX - press.x, e.clientY - press.y) < 5
       ) {
         const target = hit(e)?.selection
-        if (target) choose(target, firstPerson || e.pointerType !== 'touch')
+        if (target) choose(target, true)
       }
       press = undefined
       pointers.delete(e.pointerId)
@@ -541,23 +647,30 @@ function Scene({ state, controls, marker, preview, inputLocked, onMoving, onSeat
       const pixels = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? h : 1)
       zoom(Math.exp(-clamp(pixels, -140, 140) * 0.00165))
     }
+    const seatMarker = marker.current
     canvas.addEventListener('pointerdown', down)
+    const suppressMenu = (event: MouseEvent) => event.preventDefault()
+    if (booking) canvas.addEventListener('contextmenu', suppressMenu)
     canvas.addEventListener('pointermove', move)
     canvas.addEventListener('pointerleave', clearHover)
     canvas.addEventListener('pointerup', up)
     canvas.addEventListener('pointercancel', up)
     canvas.addEventListener('lostpointercapture', up)
     canvas.addEventListener('wheel', wheel, { passive: false })
+    seatMarker?.addEventListener('wheel', wheel, { passive: false })
+    if (booking) canvas.addEventListener('webglcontextlost', booking.onLost)
     if (free) {
       window.addEventListener('keydown', movementKey)
       window.addEventListener('keyup', movementKey)
       window.addEventListener('blur', stopMovement)
       document.addEventListener('visibilitychange', stopMovement)
     }
-    if (!canvas.dataset.eye || canvas.dataset.mode !== view) reset(false)
+    if ((!canvas.dataset.eye || canvas.dataset.mode !== view) && !booking?.pose.current) reset(false)
+    else if (booking && !booking.pose.current) reset()
     else draw()
     canvas.dataset.mode = view
     canvas.dataset.stand = seatRef.current.stand
+    if (booking) canvas.dataset.area = focus?.stand ?? 'venue'
     return () => {
       stopFlight()
       stopMovement()
@@ -570,18 +683,22 @@ function Scene({ state, controls, marker, preview, inputLocked, onMoving, onSeat
       window.clearTimeout(settle)
       clearHover()
       canvas.removeEventListener('pointerdown', down)
+      if (booking) canvas.removeEventListener('contextmenu', suppressMenu)
       canvas.removeEventListener('pointermove', move)
       canvas.removeEventListener('pointerleave', clearHover)
       canvas.removeEventListener('pointerup', up)
       canvas.removeEventListener('pointercancel', up)
       canvas.removeEventListener('lostpointercapture', up)
       canvas.removeEventListener('wheel', wheel)
+      seatMarker?.removeEventListener('wheel', wheel)
+      if (booking) canvas.removeEventListener('webglcontextlost', booking.onLost)
     }
   }, [
     size,
     gl,
     cam,
     controls,
+    marker,
     projectMarker,
     preview,
     inside,
@@ -592,12 +709,16 @@ function Scene({ state, controls, marker, preview, inputLocked, onMoving, onSeat
     setDpr,
     maxDpr,
     model,
+    sectionPose, outline, sectionTier,
+    focus,
     inputLocked,
     onMoving,
+    onZoomChange,
     onSeat,
     onPreview,
+    booking,
   ])
-  return <primitive object={model.group} />
+  return <><primitive object={model.group} />{outline && <primitive object={outline.group} />}</>
 }
 
 export default function Viewer(props: Props) {

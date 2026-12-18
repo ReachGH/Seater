@@ -2,7 +2,7 @@
   "name": "seater",
   "version": "1.0.0",
   "scripts": {
-    "test": "node tests/hover.mjs && node tests/viewer.mjs",
+    "test": "node tests/hover.mjs && node tests/viewer.mjs && node tests/tickets.mjs",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview"

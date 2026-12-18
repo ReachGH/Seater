@@ -61,6 +61,7 @@ const seatPitch = 0.498
 const layout = rows.map(({ d, tier }) =>
   stands.map((_, index) => {
     const angles: number[] = []
+    let aisleAfter = 0
     const tunnel = tier === 0 && tunnelSections.includes(index)
     for (const side of [1, -1]) {
       const center = index * span
@@ -83,16 +84,20 @@ const layout = rows.map(({ d, tier }) =>
         half.push(start + step * (j - 1 + t))
       }
       angles.push(...(side === 1 ? half.reverse() : half))
+      if (side === 1) aisleAfter = angles.length
     }
-    return angles
+    return { angles, aisleAfter }
   }),
 )
 export function count(stand: string, row: number) {
-  return layout[row - 1][stands.indexOf(stand)].length
+  return layout[row - 1][stands.indexOf(stand)].angles.length
+}
+export function seatBlock({ stand, row, seat }: Selection) {
+  return seat <= layout[row - 1][stands.indexOf(stand)].aisleAfter ? 0 : 1
 }
 export function position({ stand, row, seat }: Selection) {
   const { d, h } = rows[row - 1]
-  const a = layout[row - 1][stands.indexOf(stand)][seat - 1]
+  const a = layout[row - 1][stands.indexOf(stand)].angles[seat - 1]
   const point = bowl(a, d, h)
   const tangent = bowl(a + 0.001, d, h).sub(point)
   const yaw = Math.atan2(tangent.z, -tangent.x)
@@ -153,5 +158,5 @@ export function path(s: State) {
     const { stand, row, seat } = s.lastSeated
     params.set('last', [stand, row, seat].join('.'))
   }
-  return '/stadium?' + params
+  return '/viewer?' + params
 }

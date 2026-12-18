@@ -1,24 +1,32 @@
-# Morodok Techo National Stadium
+# Seater
 
-A static 3D seat viewer built with React, TypeScript, Vite, Three.js and React Three Fiber. All geometry and textures are generated locally. No API keys or backend are needed.
+Seater is a multi-event ticketing demo built around a 3D seat picker. Browse fictional events at Morodok Techo National Stadium and Brisbane Riverstage, choose seats, preview the view, and complete a simulated booking. Drafts and receipts are stored per event in the current browser tab.
 
 ## Run locally
 
-Use Node.js 24 and a WebGL 2 browser.
+Use Node.js 24. The 3D picker requires WebGL 2, and the seat list works without it.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Open the local URL printed by Vite. The default overview selects B1, Row 11, Seat 33. Append the following path to the local origin for the night demo.
+Open the local URL printed by Vite and choose an event. Select a section on the 2D map for a closer 3D view. On phones, open the map with **Sections**. Click or tap chairs in 3D, or use the numbered seats for your current row. **Full venue** zooms back out. **Seat list** shows the whole row, and **Preview seat view** shows the pitch or stage from a selected seat. **Review order** shows the seats and total.
+
+Seats in one booking must be consecutive in the same row and on the same side of any aisle. Add or remove seats at either end of the group, or clear the selection to choose a different group.
+
+The Riverstage scene is an approximate model for a fictional reserved-seat concert. Its chair layout is illustrative. See [Brisbane City Council’s Riverstage guide](https://www.brisbane.qld.gov.au/libraries-venues-and-facilities/venue-and-places/riverstage) for real event arrangements.
+
+The original stadium controls remain available at `/viewer`. Use the following path for the night scene.
 
 ```text
-/stadium?stand=b1&row=11&seat=33&view=seat&time=night&crowd=on&players=on
+/viewer?stand=b1&row=11&seat=33&view=seat&time=night&crowd=on&players=on
 ```
 
 - Drag to orbit or look around. Pinch, scroll, or use the zoom buttons. Reset restores the original angle and zoom.
-- Hover over a visible chair to select it, then click to enter its view. On phones, tap the chair and use **View seat**. Zoom in for finer control.
+- In the overview, click or tap chairs to add or remove them. Green chairs are in your order, and grey chairs are unavailable. Zoom in for finer control.
+- Use **View from seat** to preview the focused chair, and **Add seat** to add it from the seat picker. You can build one order across any number of rows and stands.
+- Open **Order** to review seats and prices, preview or remove individual seats, and confirm a simulated booking. Open **My tickets** to see the confirmation.
 - In the overview, choose a stand on the labeled map or use the dropdown. The yellow section shows the selected stand. On phones, tap the seat summary to open the picker.
 - In seat view, use the controls at the bottom or open the map with the miniature stadium. Hovering highlights the chair in yellow and shows its location in the picker as **Preview**. The spectator in that chair is temporarily hidden. Move the pointer away to restore your current seat in the picker. Click or tap the chair to move there and update the shared link.
 - Enter with the seat marker or the seat view button. Left and right change seat numbers. Up and down change row numbers. Overview or Esc returns to the exterior.
@@ -33,7 +41,7 @@ npm run build
 npm run preview
 ```
 
-For Cloudflare Pages, use the project root, build command `npm run build`, and output directory `dist`. The site uses the [Pages SPA fallback](https://developers.cloudflare.com/pages/configuration/serving-pages/#single-page-application-spa-rendering) for direct loads of `/stadium`. Keep the build root free of a custom `404.html` to preserve that behavior. For direct upload, use the contents of `dist`.
+For Cloudflare Pages, use the project root, build command `npm run build`, and output directory `dist`. The site uses the [Pages SPA fallback](https://developers.cloudflare.com/pages/configuration/serving-pages/#single-page-application-spa-rendering) for direct event URLs. Older `/stadium` links open the Cambodia vs Thailand event and carry forward valid seat coordinates. Keep the build root free of a custom `404.html` to preserve that behavior.
 
 ## Browser checks
 
@@ -43,7 +51,7 @@ npm run build
 npm test
 ```
 
-The tests start a temporary Vite preview, check navigation and camera coordinates, read the copied link, refresh the demo, compare scene pixels, and exercise the touch picker. Set `CHROMIUM_PATH` to use an existing Chromium executable. Captures are written to [captures](captures/).
+The tests exercise event navigation, multi-seat mouse and touch selection, sightline previews, isolated orders, checkout, and the original stadium viewer. Set `CHROMIUM_PATH` to use an existing Chromium executable. Stadium checks write screenshots to [captures](captures/).
 
 Run `node tests/chairs.mjs` after building to benchmark ten moves between B1 seats 33 and 34 at night, with spectators and players off. It reports WebGL buffer updates, instanced triangles and time to render each move. Compare timings on the same device. The viewer uses detailed chairs within 7.5 metres and simpler panels with shared row supports farther away. Hovering always highlights the full chair.
 

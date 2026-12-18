@@ -8,14 +8,14 @@ const errors = []
 async function overview(width, height, hasTouch = false) {
   const page = await browser.newPage({ viewport: { width, height }, hasTouch, isMobile: hasTouch })
   page.on('pageerror', (e) => errors.push(e.message))
-  await page.goto(url + 'stadium?players=off')
+  await page.goto(url + 'viewer?players=off')
   await page.waitForSelector('canvas[data-mode="overview"]')
   return page
 }
 
 async function sitFromFreeView(page, mobile) {
   const previousSeat = 'stand=d1&row=15&seat=33'
-  await page.goto(url + `stadium?${previousSeat}&view=${mobile ? 'free' : 'seat'}&time=night&players=off`)
+  await page.goto(url + `viewer?${previousSeat}&view=${mobile ? 'free' : 'seat'}&time=night&players=off`)
   if (!mobile) await page.getByRole('button', { name: 'Free view' }).click()
   const canvas = page.locator('canvas[data-mode="free"]')
   await page.waitForSelector('main[aria-busy="false"] canvas[data-mode="free"]')
@@ -223,6 +223,8 @@ try {
   const chosen = await hover(730, 310, 'a3')
   assert.equal(chosen, first)
   await page.mouse.click(730, 310)
+  assert.equal(await page.locator('.ticket-trigger b').innerText(), '1')
+  await page.getByRole('button', { name: 'View from seat', exact: true }).click()
   await settled()
   await page.waitForSelector('canvas[data-mode="seat"]')
   assert.equal(page.url(), chosen.replace('view=overview', 'view=seat'))
@@ -301,7 +303,7 @@ try {
   // Oblique D3 view. The chair's projected floor center is over 120 px
   // left of its backrest. The label must point to the actual yellow pixels.
   await page.setViewportSize({ width: 1907, height: 944 })
-  await page.goto(url + 'stadium?stand=d3&row=11&seat=9&view=seat&time=night&crowd=off&players=on')
+  await page.goto(url + 'viewer?stand=d3&row=11&seat=9&view=seat&time=night&crowd=off&players=on')
   await page.waitForSelector('canvas[data-mode="seat"]')
   const d3Eye = await eye()
   await page.mouse.move(1360, 450)
@@ -355,7 +357,7 @@ try {
   // the rear of its backrest, well away from the floating marker.
   for (const time of ['day', 'night']) {
     const crowd = time === 'day' ? 'off' : 'on'
-    await page.goto(url + `stadium?stand=b1&row=11&seat=33&view=seat&players=off&time=${time}&crowd=${crowd}`)
+    await page.goto(url + `viewer?stand=b1&row=11&seat=33&view=seat&players=off&time=${time}&crowd=${crowd}`)
     await page.waitForSelector('canvas[data-mode="seat"]')
     await page.mouse.move(720, 630)
     await page.mouse.down()

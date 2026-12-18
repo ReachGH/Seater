@@ -22,7 +22,7 @@ try {
       }
     }
   })
-  await page.goto(url + 'stadium?stand=b1&row=11&seat=33&view=seat&time=night&crowd=off&players=off')
+  await page.goto(url + 'viewer?stand=b1&row=11&seat=33&view=seat&time=night&crowd=off&players=off')
   await page.waitForSelector('canvas[data-mode="seat"]')
   await page.waitForFunction(() => window.sample.triangles > 0)
   const samples = await page.evaluate(async () => {

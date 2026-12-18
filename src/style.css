@@ -190,7 +190,7 @@ i {
     0 1px 4px #1b345016;
   border-radius: 14px;
 }
-.actions button,
+.actions > button,
 .tools button {
   height: 46px;
   width: 46px;
@@ -568,21 +568,44 @@ select {
     display: none;
   }
 }
-.zoom {
-  position: relative;
-}
 .zoom button {
+  position: relative;
   border-radius: 13px;
   width: 44px;
 }
-.zoom::after {
+.zoom button + button::before {
   content: '';
   position: absolute;
-  top: 50%;
+  top: 0;
   height: 1px;
   left: 10px;
   right: 10px;
   background: var(--edge);
+}
+.zoom-controls {
+  position: relative;
+}
+.tools .reset-zoom {
+  position: absolute;
+  inset-inline-end: calc(100% + 8px);
+  top: 50%;
+  transform: translateY(-50%);
+  width: max-content;
+  padding-inline: 14px;
+  color: var(--blue);
+  opacity: 1;
+  transition: opacity 180ms ease, visibility 0s, background 160ms ease;
+}
+.tools .reset-zoom[inert] {
+  opacity: 0;
+  visibility: hidden;
+  transition-delay: 0s, 180ms, 0s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tools .reset-zoom,
+  .tools .reset-zoom[inert] {
+    transition: none;
+  }
 }
 .hint {
   position: absolute;

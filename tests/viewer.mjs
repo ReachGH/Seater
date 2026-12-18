@@ -57,7 +57,7 @@ try {
     await page.waitForTimeout(400)
     return page.screenshot({ clip: { x: 85, y: 155, width: 1270, height: 610 }, timeout: 60000 })
   }
-  await page.goto(url)
+  await page.goto(url + 'viewer')
   await ready(page, 'overview')
   await snap(page, 'aerial')
   const settled = () => page.waitForSelector('main[aria-busy="false"] canvas')
@@ -191,7 +191,7 @@ try {
     deviceScaleFactor: 2,
   })
   watch(phone)
-  await phone.goto(url)
+  await phone.goto(url + 'viewer')
   await ready(phone, 'overview')
   await snap(phone, 'mobile')
   await phone.getByLabel('Change seat').tap()

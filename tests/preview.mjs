@@ -17,4 +17,4 @@ export async function launch() {
     },
   }
 }
-export const demo = 'stadium?stand=b1&row=11&seat=33&view=seat&time=night&crowd=on&players=on'
+export const demo = 'viewer?stand=b1&row=11&seat=33&view=seat&time=night&crowd=on&players=on'

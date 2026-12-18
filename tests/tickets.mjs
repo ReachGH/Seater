@@ -1,0 +1,394 @@
+import assert from 'node:assert/strict'
+import { PerspectiveCamera, Vector3 } from 'three'
+import { bowl, count, position, rows, span, stands } from '../src/seats.ts'
+import { launch } from './preview.mjs'
+
+const { browser, url, close } = await launch()
+const errors = []
+const riverstage = 'events/late-night-live'
+const friendly = 'events/cambodia-thailand'
+const derby = 'events/phnom-penh-derby'
+const watch = (page) => page.on('pageerror', (error) => errors.push(error.message))
+
+async function venueBox(page, area) {
+  const canvas = page.locator('.full-venue-viewport canvas[data-mode="overview"]:not([data-moving])'
+    + (area ? '[data-area="' + area + '"]' : ''))
+  await canvas.waitFor()
+  await page.evaluate(() => document.fonts.ready)
+  return canvas.boundingBox()
+}
+
+async function riverChair(page) {
+  const { x, y, width, height } = await venueBox(page)
+  const camera = new PerspectiveCamera(53, width / height, 0.08, 240)
+  const centre = new Vector3(0, 0.5, -6)
+  camera.position.setFromSphericalCoords(Math.max(36, 38 * height / width), Math.PI / 2 - 0.74, 0.28).add(centre)
+  camera.lookAt(centre)
+  camera.updateMatrixWorld()
+  const point = new Vector3((5 - 5.5) * 0.57, 2 * 0.19 + 0.58, 2 * 0.9 + 0.13).project(camera)
+  return { x: x + (point.x + 1) * width / 2, y: y + (1 - point.y) * height / 2 }
+}
+
+async function stadiumProjection(page, stand) {
+  const box = await venueBox(page, stand)
+  const { eye, rotation, fov } = await page.locator('.full-venue-viewport canvas').evaluate((canvas) => ({ ...canvas.dataset }))
+  const perspective = new PerspectiveCamera(Number(fov), box.width / box.height, 0.075, 3500)
+  perspective.position.fromArray(eye.split(',').map(Number))
+  perspective.quaternion.fromArray(rotation.split(',').map(Number))
+  perspective.updateMatrixWorld()
+  return { box, perspective }
+}
+
+async function stadiumChair(page, seat) {
+  const { box, perspective } = await stadiumProjection(page, seat.stand)
+  const point = position(seat).point.add(new Vector3(0, 0.55, 0)).project(perspective)
+  return { x: box.x + (point.x + 1) * box.width / 2, y: box.y + (1 - point.y) * box.height / 2 }
+}
+
+async function checkMiddleSectionFrame(page) {
+  const { perspective } = await stadiumProjection(page, 'b1')
+  const center = stands.indexOf('b1') * span
+  const middle = rows.filter((row) => row.tier === 1)
+  for (const angle of [center - span / 2, center + span / 2]) {
+    for (const row of [middle[0], middle.at(-1)]) {
+      const corner = bowl(angle, row.d, row.h + 0.5).project(perspective)
+      assert(Math.abs(corner.x) < 0.9 && Math.abs(corner.y) < 0.9, 'All four section corners should be inside the view')
+    }
+  }
+}
+
+async function glowPixels(page, canvas) {
+  const png = (await canvas.screenshot()).toString('base64')
+  return page.evaluate(async (source) => {
+    const image = new Image()
+    image.src = 'data:image/png;base64,' + source
+    await image.decode()
+    const sample = document.createElement('canvas')
+    sample.width = 60
+    sample.height = 60
+    const context = sample.getContext('2d')
+    context.drawImage(image, image.width * 0.35, image.height * 0.3,
+      image.width * 0.3, image.height * 0.4, 0, 0, 60, 60)
+    const data = context.getImageData(0, 0, 60, 60).data
+    let count = 0
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 1] > 180 && data[i + 1] > data[i + 2] * 1.25 && data[i] < 110) count++
+    }
+    return count
+  }, png)
+}
+
+async function checkSeatGlow(page, touch = false) {
+  const toggle = page.getByRole('button', { name: 'Show selected seat', exact: true })
+  if (touch) await toggle.tap()
+  else await toggle.click()
+  const canvas = page.locator('.preview-viewport canvas')
+  const deadline = Date.now() + 3000
+  let green = await glowPixels(page, canvas)
+  while (green <= 100 && Date.now() < deadline) green = await glowPixels(page, canvas)
+  assert(green > 100, 'The selected chair should render a visible green glow')
+  const back = page.getByRole('button', { name: 'Back to seat view', exact: true })
+  if (touch) await back.tap()
+  else await back.click()
+  await toggle.waitFor()
+}
+
+try {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 950 } })
+  watch(page)
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const choose = (seat) => page.locator('.list-grid button').nth(seat - 1).click()
+  const receipt = () => page.locator('.confirmation').innerText()
+  const order = page.locator('.order-card')
+  await page.goto(url)
+  assert.equal(await page.locator('.event-card').count(), 3)
+  for (const image of await page.locator('.event-card img').all()) {
+    await image.evaluate((element) => element.decode())
+  }
+  await page.getByRole('link', { name: 'Choose seats for Late Night Live' }).click()
+  assert.match(page.url(), /\/events\/late-night-live$/)
+  const mapSeat = await riverChair(page)
+  assert.match(await page.locator('.quick-pick').innerText(), /Pick a seat number/)
+  assert.match(await page.getByLabel('Seat number key').innerText(), /Available\s+Selected\s+Sold out/)
+  assert(await button('Centre · Row 3 · Seat 4 · Unavailable').isDisabled())
+  assert.equal(await button('Review order').isDisabled(), true)
+  await page.mouse.click(mapSeat.x, mapSeat.y)
+  assert.equal(await order.locator('li').count(), 1)
+  assert.match(await order.innerText(), /Centre · Row 3 · Seat 5/)
+  const secondSeat = button('Centre · Row 3 · Seat 6 · AUD $52')
+  await secondSeat.click()
+  assert.equal(await order.locator('li').count(), 2)
+  assert.match(await order.innerText(), /AUD \$104/)
+  await secondSeat.click()
+  assert.equal(await order.locator('li').count(), 1)
+  await secondSeat.click()
+
+  const river = await venueBox(page, 'centre')
+  const drag = { x: river.x + river.width * 0.45, y: river.y + river.height * 0.5 }
+  await page.mouse.move(drag.x, drag.y)
+  await page.mouse.down()
+  await page.mouse.move(drag.x + 75, drag.y + 30, { steps: 5 })
+  await page.mouse.up()
+  assert.equal(await order.locator('li').count(), 2)
+  await button('Zoom in').click()
+  await button('Reset zoom').waitFor()
+  await button('Preview Centre · Row 3 · Seat 5').click()
+  await page.locator('.preview-viewport canvas').waitFor()
+  assert.match(await page.locator('.picker-header').innerText(), /Centre · Row 3 · Seat 5/)
+  await checkSeatGlow(page)
+  await button('Back to seats').click()
+  await button('Reset zoom').waitFor()
+  await button('Reset zoom').click()
+  assert.equal(await order.locator('li').count(), 2)
+
+  await page.getByLabel('Section', { exact: true }).selectOption('left')
+  await button('Seat list').click()
+  assert(await page.locator('.list-grid button').nth(4).isDisabled(), 'Seats in another section must be blocked')
+  await page.getByLabel('Section', { exact: true }).selectOption('centre')
+  await page.getByLabel('Row', { exact: true }).selectOption('4')
+  assert(await page.locator('.list-grid button').nth(4).isDisabled(), 'Seats in another row must be blocked')
+  await page.getByLabel('Row', { exact: true }).selectOption('3')
+  assert(await page.locator('.list-grid button').nth(7).isDisabled(), 'A seat with a gap must be blocked')
+  await choose(7)
+  assert.match(await order.innerText(), /AUD \$156/)
+  await page.reload()
+  await button('Review order').click()
+  assert.equal(await page.locator('dialog[open] li').count(), 3)
+  await page.getByRole('dialog').getByRole('button', { name: 'Preview Centre · Row 3 · Seat 5' }).click()
+  await page.locator('.preview-viewport canvas').waitFor()
+  await page.goBack()
+  await page.getByRole('dialog').waitFor()
+  assert.equal(page.url(), url + riverstage)
+  assert(await page.getByRole('dialog').getByRole('button', { name: 'Remove Centre · Row 3 · Seat 6' }).isDisabled())
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove Centre · Row 3 · Seat 7' }).press('Enter')
+  assert.equal(await page.locator('.review-total strong').innerText(), 'AUD $104')
+  assert.equal(await page.locator('dialog :focus').getAttribute('aria-label'), 'Remove Centre · Row 3 · Seat 6')
+  await button('Confirm demo booking').click()
+  const riverReference = await receipt()
+  assert.match(riverReference, /^ST-/)
+  assert.equal(await page.locator('dialog :focus').innerText(), 'Booking confirmed')
+
+  await page.goto(url + friendly)
+  assert.equal(await button('Review order').isDisabled(), true)
+  const stadium = await venueBox(page, 'venue')
+  assert(stadium.width >= 1000 && stadium.height >= 750, 'The venue should fill the desktop workspace')
+  await button('Section B1, middle tier').click()
+  await checkMiddleSectionFrame(page)
+  const upper = button('Section B1, upper tier')
+  await upper.click()
+  const sectionBox = await venueBox(page, 'b1')
+  assert.equal(await upper.getAttribute('aria-pressed'), 'true')
+  assert.equal(await page.getByLabel('Row', { exact: true }).inputValue(), '43')
+  const canvas = page.locator('.full-venue-viewport canvas')
+  const beforePan = await canvas.getAttribute('data-eye')
+  await button('Pan').click()
+  await page.mouse.move(sectionBox.x + sectionBox.width / 2, sectionBox.y + sectionBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(sectionBox.x + sectionBox.width / 2 + 80, sectionBox.y + sectionBox.height / 2 + 45, { steps: 5 })
+  await page.mouse.up()
+  assert.notEqual(await canvas.getAttribute('data-eye'), beforePan)
+  assert.equal(await order.locator('li').count(), 0)
+  await button('Pan').click()
+  await button('Section B1').press('ArrowLeft')
+  assert.equal(await page.locator('.map-section:focus').getAttribute('aria-label'), 'Section A4')
+  await page.keyboard.press('Enter')
+  await venueBox(page, 'a4')
+  await button('Section A3').click()
+  await venueBox(page, 'a3')
+  const lowerEye = await page.locator('.full-venue-viewport canvas').getAttribute('data-eye')
+  await page.getByLabel('Row', { exact: true }).selectOption('54')
+  await page.waitForFunction((eye) => document.querySelector('.full-venue-viewport canvas').dataset.eye !== eye, lowerEye)
+  const highSeat = { stand: 'a3', row: 54, seat: Math.ceil(count('a3', 11) / 2) }
+  const highPoint = await stadiumChair(page, highSeat)
+  await page.mouse.move(highPoint.x, highPoint.y)
+  assert.match(await page.locator('.picker-footer p').innerText(), /A3 · Row 54 · Seat/, 'The upper row should be visible under the roof')
+  await button('Section B1').click()
+  const anchor = { stand: 'b1', row: 11, seat: 33 }
+  const first = await stadiumChair(page, anchor)
+  await page.mouse.click(first.x, first.y)
+  assert.equal(await order.locator('li').count(), 1)
+  assert.match(await order.innerText(), /B1 · Row 11 · Seat 33/)
+  await button('Section A4').click()
+  const otherAnchor = { stand: 'a4', row: 11, seat: Math.ceil(count('a4', 11) / 2) }
+  const otherSeat = { ...otherAnchor, seat: (otherAnchor.seat + 11) % 7 === 0 ? otherAnchor.seat + 1 : otherAnchor.seat }
+  const other = await stadiumChair(page, otherSeat)
+  await page.mouse.click(other.x, other.y)
+  assert.match(await page.getByRole('status').innerText(), /no aisle between them/)
+  assert.equal(await order.locator('li').count(), 1)
+  assert.equal(await page.getByLabel('Section', { exact: true }).inputValue(), 'a4')
+  const quickPick = page.getByRole('group', { name: 'Quick seat selection' })
+  assert.match(await quickPick.innerText(), /B1 · Row 11/)
+  assert.equal(await quickPick.getByRole('button', { name: /B1 · Row 11 · Seat 34/ }).isEnabled(), true)
+  await button('Section B1').click()
+  const next = await stadiumChair(page, { ...anchor, seat: 34 })
+  await page.mouse.click(next.x, next.y)
+  assert.equal(await order.locator('li').count(), 2)
+  await button('Remove B1 · Row 11 · Seat 34').click()
+  await button('Full venue').click()
+  await venueBox(page, 'venue')
+  await button('Seat list').click()
+  assert(await page.locator('.list-grid button').nth(30).isDisabled())
+  await button('Clear seats').click()
+  await page.getByLabel('Row', { exact: true }).selectOption('8')
+  await choose(44)
+  assert(await page.locator('.list-grid button').nth(44).isDisabled(), 'Consecutive seat numbers across an aisle must be blocked')
+  await choose(43)
+  assert.match(await order.innerText(), /USD \$50/)
+  await page.reload()
+  assert.match(await page.getByRole('group', { name: 'Quick seat selection' }).innerText(), /B1 · Row 8/)
+  assert.equal(await button('B1 · Row 8 · Seat 44 · USD $25').getAttribute('aria-pressed'), 'true')
+  await page.goto(url + derby)
+  assert.equal(await button('Review order').isDisabled(), true)
+  await button('Seat list').click()
+  assert.equal(await page.locator('.list-grid button').nth(30).isDisabled(), false)
+  await choose(33)
+  assert.match(await order.innerText(), /B1 · Row 11 · Seat 33/)
+  await button('Review order').click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove B1 · Row 11 · Seat 33' }).press('Enter')
+  assert.equal(await page.locator('dialog :focus').innerText(), 'Review your order')
+  assert.match(await page.getByRole('dialog').innerText(), /Your order is empty/)
+  assert.equal(await button('Confirm demo booking').count(), 0)
+  await page.goBack()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  assert.equal(page.url(), url + derby)
+  await page.goto(url + riverstage)
+  await button('View tickets').click()
+  assert.equal(await receipt(), riverReference)
+  await button('Start over').click()
+  assert.equal(await button('Review order').isDisabled(), true)
+  await page.goto(url + friendly)
+  assert.match(await order.innerText(), /B1 · Row 8 · Seat 44/)
+
+  for (const [event, a, b, width, height] of [[riverstage, 5, 6, 390, 844], [friendly, 33, 34, 320, 568]]) {
+    const phone = await browser.newPage({ viewport: { width, height }, hasTouch: true, isMobile: true })
+    watch(phone)
+    await phone.goto(url + event)
+    const venue = await venueBox(phone)
+    const summary = await phone.locator('.mobile-order').boundingBox()
+    assert(Math.min(venue.height, summary.y - venue.y) >= 140, 'The venue should be visible above the order bar')
+    const zoom = await phone.getByRole('button', { name: 'Zoom in', exact: true }).boundingBox()
+    assert(zoom.y + zoom.height <= summary.y, 'The order bar should leave zoom controls visible')
+    if (event === friendly) {
+      await phone.getByRole('button', { name: 'Section map', exact: true }).tap()
+      await phone.getByRole('button', { name: 'Section B1, middle tier', exact: true }).tap()
+      await checkMiddleSectionFrame(phone)
+    }
+    await phone.getByRole('button', { name: 'Section map', exact: true }).tap()
+    await phone.getByRole('button', { name: event === friendly ? 'Section B1' : 'Section Centre', exact: true }).tap()
+    await phone.getByRole('group', { name: 'Venue section map' }).waitFor({ state: 'hidden' })
+    await venueBox(phone, event === friendly ? 'b1' : 'centre')
+    for (const seat of [a, b]) {
+      if (event === friendly) {
+        const projected = await stadiumChair(phone, { ...anchor, seat })
+        await phone.touchscreen.tap(projected.x, projected.y)
+      } else {
+        await phone.getByRole('group', { name: 'Quick seat selection' })
+          .getByRole('button', { name: new RegExp('Seat ' + seat + ' ·') }).tap()
+      }
+    }
+    await phone.getByRole('button', { name: 'Preview', exact: true }).tap()
+    await phone.locator('.preview-viewport canvas').waitFor()
+    await checkSeatGlow(phone, true)
+    await phone.goBack()
+    await venueBox(phone)
+    assert(phone.url().endsWith(event))
+    await phone.getByRole('button', { name: 'Review order', exact: true }).tap()
+    assert.equal(await phone.locator('dialog[open] li').count(), 2)
+    await phone.goBack()
+    await phone.getByRole('dialog').waitFor({ state: 'hidden' })
+    await phone.getByRole('button', { name: 'Review order', exact: true }).tap()
+    await phone.getByRole('button', { name: 'Confirm demo booking' }).tap()
+    assert.match(await phone.locator('.confirmation').innerText(), /^ST-/)
+    await phone.getByRole('button', { name: 'Close order' }).tap()
+    assert.equal(await phone.getByRole('group', { name: 'Quick seat selection' }).count(), 0)
+    await phone.getByRole('button', { name: 'View tickets' }).tap()
+    assert.match(await phone.locator('.confirmation').innerText(), /^ST-/)
+    await phone.close()
+  }
+
+  const groupPhone = await browser.newPage({ viewport: { width: 740, height: 360 }, hasTouch: true, isMobile: true })
+  watch(groupPhone)
+  await groupPhone.goto(url + friendly)
+  for (const seat of [32, 33, 34, 35, 36]) {
+    await groupPhone.getByRole('button', { name: new RegExp('Seat ' + seat + ' ·') }).tap()
+  }
+  await groupPhone.getByRole('button', { name: 'Seat list', exact: true }).tap()
+  await groupPhone.getByRole('button', { name: /Seat 37 ·/ }).tap()
+  await groupPhone.getByRole('button', { name: 'Review order' }).tap()
+  const groupDialog = groupPhone.getByRole('dialog')
+  const groupReview = groupDialog.locator('.review-scroll')
+  const confirmGroup = groupDialog.getByRole('button', { name: 'Confirm demo booking' })
+  assert.equal(await groupDialog.locator('.review-total strong').innerText(), 'USD $150')
+  assert(await groupReview.evaluate((element) => element.scrollHeight > element.clientHeight))
+  assert(await groupDialog.evaluate((element) => element.scrollHeight === element.clientHeight))
+  await groupReview.evaluate((element) => element.scrollTop = element.scrollHeight)
+  await confirmGroup.tap()
+  assert.match(await groupDialog.getByRole('status').innerText(), /^ST-/)
+  assert.equal(await groupReview.evaluate((element) => element.scrollTop), 0)
+  await groupPhone.close()
+
+  const shortWindow = await browser.newPage({ viewport: { width: 1440, height: 540 } })
+  watch(shortWindow)
+  await shortWindow.goto(url + friendly)
+  await shortWindow.getByRole('button', { name: /Seat 33 · USD/ }).click()
+  const reviewButton = shortWindow.getByRole('button', { name: 'Review order', exact: true })
+  const reviewBox = await reviewButton.boundingBox()
+  assert(reviewBox.y + reviewBox.height <= 540, 'Checkout should stay visible in a short desktop window')
+  await reviewButton.click()
+  await shortWindow.getByRole('button', { name: 'Confirm demo booking' }).click()
+  assert.match(await shortWindow.locator('.confirmation').innerText(), /^ST-/)
+  await shortWindow.close()
+
+  const legacy = await browser.newPage()
+  watch(legacy)
+  await legacy.addInitScript(() => sessionStorage.setItem('seater.friendly.demo', JSON.stringify({
+    reference: 'MT-LEGACY', seats: [{ stand: 'b1', row: 11, seat: 33 }],
+  })))
+  await legacy.goto(url + 'stadium?stand=b1&row=11&seat=34&view=seat')
+  await legacy.locator('.preview-viewport canvas').waitFor()
+  assert.match(legacy.url(), /\/events\/cambodia-thailand\?/)
+  assert.match(await legacy.locator('.picker-header').innerText(), /Row 11 · Seat 34/)
+  await legacy.getByRole('button', { name: 'View tickets' }).click()
+  assert.equal(await legacy.locator('.confirmation').innerText(), 'MT-LEGACY')
+  await legacy.goBack()
+  await legacy.getByRole('dialog').waitFor({ state: 'hidden' })
+  await legacy.locator('.preview-viewport canvas').waitFor()
+  await legacy.getByRole('button', { name: 'Back to seats' }).click()
+  await venueBox(legacy)
+  assert.equal(new URL(legacy.url()).searchParams.has('view'), false)
+  await legacy.close()
+
+  const separated = await browser.newPage()
+  watch(separated)
+  await separated.addInitScript(() => {
+    if (!sessionStorage.getItem('seater.orders.v1.cambodia-thailand')) {
+      sessionStorage.setItem('seater.orders.v1.cambodia-thailand', JSON.stringify({
+        draft: [{ stand: 'b1', row: 11, seat: 33 }, { stand: 'b1', row: 12, seat: 33 }], receipt: null,
+      }))
+    }
+  })
+  await separated.goto(url + friendly)
+  await separated.getByRole('button', { name: 'Review order' }).click()
+  assert(await separated.getByRole('button', { name: 'Confirm demo booking' }).isDisabled())
+  await separated.getByRole('dialog').getByRole('button', { name: 'Remove B1 · Row 12 · Seat 33' }).click()
+  assert.equal(await separated.getByRole('button', { name: 'Confirm demo booking' }).isDisabled(), false)
+  await separated.close()
+
+  const fallback = await browser.newPage()
+  watch(fallback)
+  await fallback.addInitScript(() => {
+    const original = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = function (kind, options) {
+      return kind.startsWith('webgl') ? null : original.call(this, kind, options)
+    }
+  })
+  await fallback.goto(url + riverstage)
+  assert.match(await fallback.locator('.seat-list').innerText(), /3D is unavailable/)
+  await fallback.getByRole('button', { name: 'Centre · Row 3 · Seat 5 · AUD $52', exact: true }).press('Enter')
+  await fallback.getByRole('button', { name: 'Review order' }).click()
+  assert.equal(await fallback.locator('.review-total strong').innerText(), 'AUD $52')
+  assert.deepEqual(errors, [])
+  console.log('Full-venue picking, quick seat selection, desktop and touch checkout, previews, legacy links and list fallback passed')
+} finally {
+  await close()
+}
