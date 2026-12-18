@@ -245,9 +245,7 @@ export function architecture(group: T.Group, night: boolean) {
     scoreboard(group, sign, night)
   }
   const shell = skin.mesh(group)
-  frame.mesh(group)
-  lamps.mesh(group, false, false)
-  return shell
+  return { shell, frame: frame.mesh(group), lamps: lamps.mesh(group, false, false) }
 }
 
 export function plaza(group: T.Group, night: boolean) {
@@ -361,8 +359,8 @@ export function plaza(group: T.Group, night: boolean) {
       r = 1 + rand() * 20
     detail.beam(e(a, r, -1.35), e(a + 0.011, r, -1.35), 0.12, night ? '#334661' : '#b3e2ec', 0.04)
   }
-  base.mesh(group, false)
-  detail.mesh(group)
-  if (night) lit.mesh(group, false, false)
+  const surfaces = [base.mesh(group, false), detail.mesh(group)]
+  if (night) surfaces.push(lit.mesh(group, false, false))
   leaves.castShadow = trunks.castShadow = true
+  return surfaces
 }

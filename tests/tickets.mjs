@@ -233,6 +233,22 @@ try {
   assert.notEqual(afterMove, beforeMove)
   await page.keyboard.press('e')
   assert(Number((await canvas.getAttribute('data-eye')).split(',')[1]) > Number(afterMove.split(',')[1]))
+  await page.keyboard.down('q')
+  try {
+    await page.waitForFunction(() => Number(document.querySelector('.full-venue-viewport canvas').dataset.eye.split(',')[1]) < 35)
+  } finally {
+    await page.keyboard.up('q')
+  }
+  // From below the roof opening, flying forward meets the outer wall.
+  await page.keyboard.down('w')
+  try {
+    await page.waitForFunction(() => Number(document.querySelector('.full-venue-viewport canvas').dataset.eye.split(',')[2]) > 125)
+    await page.waitForTimeout(450)
+    const z = Number((await canvas.getAttribute('data-eye')).split(',')[2])
+    assert(z < 136, 'The camera should stop before entering the stadium structure')
+  } finally {
+    await page.keyboard.up('w')
+  }
   assert.equal(await order.locator('li').count(), 0)
   await button('Section B1').press('ArrowLeft')
   assert.equal(await page.locator('.map-section:focus').getAttribute('aria-label'), 'Section A4')

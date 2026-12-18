@@ -490,7 +490,7 @@ export function seating(group: T.Group, night: boolean, unavailableSeat = isSold
     concrete.quad(bowl(a, 11, 0), bowl(b, 11, 0), bowl(b, 11, 5), bowl(a, 11, 5), '#162538')
     rails.beam(bowl(a, 11, 5), bowl(b, 11, 5), 0.6, '#bbc5d0', 0.54)
   }
-  rails.mesh(group, false)
+  const railings = rails.mesh(group, false)
   const terraces = concrete.mesh(group, false)
   const crowd = spectators(people)
   const hidden: { mesh: T.InstancedMesh; index: number; matrix: T.Matrix4 }[] = []
@@ -621,6 +621,9 @@ export function seating(group: T.Group, night: boolean, unavailableSeat = isSold
   }
   return {
     crowd,
+    terraces,
+    railings,
+    runs,
     pick: seatPicker(
       runs,
       new T.Mesh(geometry, halo.material),

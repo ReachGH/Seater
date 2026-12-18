@@ -8,6 +8,7 @@ import { moveOrbit, type MoveVenue } from './VenueMovement'
 import SeatView, { type Sightline } from './SeatView'
 import { disposeGroup, selectedChairChecks, stadiumBackrest } from './chairs'
 import { architecture, plaza } from './architecture'
+import { stadiumCollision } from './stadiumCollision'
 import { seating } from './bowl'
 import { field, match } from './field'
 import { texture, V } from './geometry'
@@ -128,14 +129,15 @@ function build(night: boolean, unavailable?: (seat: Selection) => boolean) {
   shadow.rotation.x = -Math.PI / 2
   shadow.position.set(3, -7, -4)
   group.add(shadow)
-  plaza(group, night)
-  const shell = architecture(group, night)
+  const deck = plaza(group, night)
+  const { shell, frame, lamps } = architecture(group, night)
   field(group, night)
-  const { crowd, pick, highlight, chairDetail, labelEdges, markTickets, markSection } = seating(group, night, unavailable, !!unavailable)
+  const { crowd, pick, highlight, chairDetail, labelEdges, markTickets, markSection, terraces, railings, runs } = seating(group, night, unavailable, !!unavailable)
+  const permittedTravel = stadiumCollision([...deck, shell, frame, lamps, terraces, railings], runs)
   const players = match()
   const lastSeatMarker = createLastSeatMarker()
   group.add(crowd.group, players.group, lastSeatMarker)
-  return { group, crowd, players, sun, shell, pick, highlight, chairDetail, labelEdges, lastSeatMarker, markTickets, markSection }
+  return { group, crowd, players, sun, shell, permittedTravel, pick, highlight, chairDetail, labelEdges, lastSeatMarker, markTickets, markSection }
 }
 
 function Scene({
@@ -385,9 +387,10 @@ function Scene({
     }
     const overviewX = booking || mobile ? 0 : -131
     const overviewY = booking ? 0 : mobile && !landscape ? 6 : landscape ? 3 : 0
-    const near = firstPerson || sectionPose ? 0.075 : 3
+    const near = firstPerson || sectionPose ? 0.075 : booking ? 0.2 : 3
     const offsetX = firstPerson ? 0 : overviewX
     const offsetY = firstPerson ? 0 : overviewY
+    const { permittedTravel } = model
     function resolveDestination() {
       const { yaw, pitch, zoom } = pose.current
       if (firstPerson) {
@@ -431,10 +434,23 @@ function Scene({
       cam.quaternion.copy(destination.quaternion)
       renderCamera(destination.fov)
     }
-    function draw(moving = false) {
+    function draw(moving = false, checkCollision = moving) {
       stopFlight()
-      if (booking) booking.pose.current = pose.current
       resolveDestination()
+      if (checkCollision && (booking || free)) {
+        const fraction = permittedTravel(cam.position, destination.position)
+        if (fraction < 1) {
+          const allowed = cam.position.clone().lerp(destination.position, fraction)
+          if (free) freeEye.current.copy(allowed)
+          else {
+            // Move the orbit target with the stopped camera so the next input starts here.
+            pose.current.offset ??= V()
+            pose.current.offset.add(allowed.clone().sub(destination.position))
+          }
+          destination.position.copy(allowed)
+        }
+      }
+      if (booking) booking.pose.current = pose.current
       finishCamera()
       // Resizing the drawing buffer can expose a blank frame during booking.
       if (booking) return
@@ -453,6 +469,12 @@ function Scene({
       }
       resolveDestination()
       const from = cam.position.clone()
+      // A direct flight across a wall or roof would briefly put the viewer inside it.
+      // Reframe directly at the destination when the path is obstructed.
+      if (booking && permittedTravel(from, destination.position) < 1) {
+        draw()
+        return
+      }
       const rotation = cam.quaternion.clone()
       const fov = cam.fov
       const travel = from.distanceTo(destination.position)
@@ -542,7 +564,7 @@ function Scene({
     function resetZoom() {
       if (free || inputLocked() || !setZoomLevel(1)) return
       clearHover()
-      draw()
+      draw(false, !!booking)
     }
     const held = new Map<string, Direction>()
     const motion = V()
