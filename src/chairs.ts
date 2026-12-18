@@ -1,6 +1,5 @@
 import * as T from 'three'
-import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { Surface, V } from './geometry'
 
 export const selectedChairColor = new T.Color('#1bff8b').multiplyScalar(1.55)
 
@@ -39,16 +38,26 @@ export function selectedChairChecks(seats: ChairPose[], backrest: typeof stadium
 }
 
 export function chairGeometry() {
-  const cushion = new RoundedBoxGeometry(0.43, 0.095, 0.39, 1, 0.035).translate(0, 0.4, -0.05)
-  const back = new RoundedBoxGeometry(0.43, 0.30, 0.09, 1, 0.035).rotateX(0.12).translate(0, 0.55, 0.13)
-  const frame = new RoundedBoxGeometry(0.31, 0.34, 0.235, 1, 0.015).translate(0, 0.18, 0.02)
-  const combined = mergeGeometries([cushion, back, frame])
-  const geometry = mergeVertices(combined)
-  combined.dispose()
-  cushion.dispose()
-  back.dispose()
-  frame.dispose()
-  return geometry
+  const chair = new Surface()
+  // Folding frame with a chamfered backrest. The instance tint colours the
+  // moulded shell while the frame stays dark.
+  for (const side of [-1, 1]) {
+    const x = side * 0.173
+    chair.beam(V(x, -0.045, 0.17), V(x, 0.38, -0.17), 0.03, '#535966')
+    chair.beam(V(x, -0.045, -0.21), V(x, 0.58, 0.14), 0.032, '#535966')
+  }
+  chair.beam(V(-0.218, 0.39, -0.05), V(0.218, 0.39, -0.05), 0.39, '#fff', 0.065)
+  const edge = (x: number, y: number, depth: number) => V(x, y, 0.13 + (y - 0.55) * 0.12 + depth)
+  for (const d of [-0.04, 0.04]) {
+    chair.quad(edge(-0.214, 0.42, d), edge(0.214, 0.42, d), edge(0.214, 0.67, d), edge(-0.214, 0.67, d), '#fff')
+    chair.quad(edge(-0.214, 0.67, d), edge(0.214, 0.67, d), edge(0.17, 0.715, d), edge(-0.17, 0.715, d), '#fff')
+  }
+  const profile = [[-0.214, 0.42], [-0.214, 0.67], [-0.17, 0.715], [0.17, 0.715], [0.214, 0.67], [0.214, 0.42]]
+  profile.forEach(([x, y], i) => {
+    const [u, v] = profile[(i + 1) % profile.length]
+    chair.quad(edge(x, y, -0.04), edge(u, v, -0.04), edge(u, v, 0.04), edge(x, y, 0.04), '#eee')
+  })
+  return chair.geometry()
 }
 
 export function disposeGroup(group: T.Group) {

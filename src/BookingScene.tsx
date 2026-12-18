@@ -6,6 +6,7 @@ import type { SeaterEvent } from './catalog'
 import { disposeGroup, riverstageBackrest, selectedChairChecks, selectedChairColor } from './chairs'
 import { V } from './geometry'
 import { buildRiverstage } from './riverstage'
+import { lawnHeight } from './riverLayout'
 import { sectionOutlineColor, ticketOutlineColor } from './sectionOutline'
 import { createUnavailableMarker } from './unavailableMarker'
 import { moveOrbit, type MoveVenue } from './VenueMovement'
@@ -67,7 +68,7 @@ function StadiumPicker({ event, anchor, focus, sightline, seats, pose, controls,
   )
 }
 
-function RiverstagePicker({ event, anchor, focus, sightline, seats, selected, pose, controls, onZoom, onPick, onHover, onLost }: Props) {
+function RiverstagePicker({ event, focus, sightline, seats, selected, pose, controls, onZoom, onPick, onHover, onLost }: Props) {
   const { gl, camera: sharedCamera, size, invalidate } = useThree()
   const camera = sharedCamera as T.PerspectiveCamera
   const model = useMemo(buildRiverstage, [])
@@ -81,14 +82,14 @@ function RiverstagePicker({ event, anchor, focus, sightline, seats, selected, po
   const section = focus?.stand
   const ticketSection = seats[0]?.stand
   useLayoutEffect(() => {
-    for (const [stand, outline] of model.outlines) {
+    for (const [stand, { outline }] of model.blocks) {
       outline.visible = !sightline && (stand === section || stand === ticketSection)
       outline.material.color.set(stand === ticketSection ? ticketOutlineColor : sectionOutlineColor)
     }
     const color = new T.Color()
     for (const [index, seat] of model.seats.entries()) {
-      color.set(selected.has(keyOf(seat)) ? selectedChairColor : isUnavailable(event, seat) ? '#6e7480'
-        : !sightline && seat.stand === section ? '#c2cdff' : '#a4aff6')
+      color.set(selected.has(keyOf(seat)) ? selectedChairColor : isUnavailable(event, seat) ? '#666973'
+        : !sightline && seat.stand === section ? '#93d8ff' : seat.stand.includes('-') ? '#4884bb' : '#f5fbff')
       model.chairs.setColorAt(index, color)
     }
     model.chairs.instanceColor!.needsUpdate = true
@@ -101,26 +102,45 @@ function RiverstagePicker({ event, anchor, focus, sightline, seats, selected, po
     camera.fov = 53
     camera.near = 0.08
     camera.updateProjectionMatrix()
-    const yaw = { left: -0.12, centre: 0.28, right: 0.48 }[anchor.stand] ?? 0.28
-    const current = pose.current ?? { yaw: focus ? Math.PI : yaw, pitch: 0.74, zoom: 1 }
+    const portrait = size.width < size.height
+    const yaw = focus || portrait ? 0 : 0.18
+    const pitch = focus ? 1.05 : portrait ? 0.61 : 0.54
+    const current = pose.current ?? { yaw, pitch, zoom: 1 }
     const previousEye = camera.position.clone()
     const previousRotation = camera.quaternion.clone()
     pose.current = current
-    const centre = focus ? venues.riverstage.pose(focus).point.add(V(0, 0.45, 0)) : V(0, 0.5, -6)
+    const bounds = focus && model.blocks.get(focus.stand)!.bounds
+    const centre = bounds ? bounds.getCenter(V()) : V(0, 4.5, 5)
     const ray = new T.Raycaster()
     const point = new T.Vector2()
     const pointers = new Map<number, T.Vector2>()
     let press: T.Vector2 | undefined
     let hovered: Seat | null = null
     let flight: number | undefined
-    const distance = focus ? Math.max(9, 9.5 * size.height / Math.max(size.width, 1))
-      : Math.max(36, 38 * size.height / Math.max(size.width, 1))
+    const aspect = Math.max(0.45, size.width / Math.max(size.height, 1))
+    const extent = bounds?.getSize(V())
+    const distance = extent ? Math.max(extent.z * 1.48, extent.x * 1.2 / aspect + 3)
+      : Math.max(49, 44 / aspect + 13)
     function render() {
-      const target = current.offset ? centre.clone().add(current.offset) : centre
+      const target = centre.clone()
+      if (current.offset) target.add(current.offset)
       camera.position.setFromSphericalCoords(distance / current.zoom, Math.PI / 2 - current.pitch, current.yaw).add(target)
+      const eye = camera.position
+      const floor = eye.z < -102 ? Math.min(5, (-eye.z - 102) * 6 / 13) : lawnHeight(eye.z)
+      const allowed = V(T.MathUtils.clamp(eye.x, -105, 105), T.MathUtils.clamp(eye.y, floor + 0.85, 135),
+        T.MathUtils.clamp(eye.z, -115, 145))
+      if (!allowed.equals(eye)) {
+        current.offset ??= V()
+        const correction = allowed.sub(eye)
+        current.offset.add(correction)
+        eye.add(correction)
+        target.add(correction)
+      }
       camera.lookAt(target)
       camera.updateMatrixWorld()
       canvas.dataset.eye = camera.position.toArray().join(',')
+      canvas.dataset.rotation = camera.quaternion.toArray().join(',')
+      canvas.dataset.fov = String(camera.fov)
       invalidate()
     }
     function stopFlight() {
@@ -140,8 +160,7 @@ function RiverstagePicker({ event, anchor, focus, sightline, seats, selected, po
       const bounds = canvas.getBoundingClientRect()
       point.set((x - bounds.left) / bounds.width * 2 - 1, 1 - (y - bounds.top) / bounds.height * 2)
       ray.setFromCamera(point, camera)
-      const hit = ray.intersectObject(model.chairs, false)[0]?.instanceId
-      return hit === undefined ? null : model.seats[hit]
+      return model.pick(ray)
     }
     function hover(seat: Seat | null) {
       if (hovered === seat) return
@@ -211,8 +230,8 @@ function RiverstagePicker({ event, anchor, focus, sightline, seats, selected, po
     const leave = () => hover(null)
     controls.current = { zoom, reset: () => zoom(1 / current.zoom),
       resetView: () => {
-        current.yaw = focus ? Math.PI : yaw
-        current.pitch = 0.74
+        current.yaw = yaw
+        current.pitch = pitch
         current.offset = undefined
         zoom(1 / current.zoom)
       },
@@ -268,12 +287,18 @@ function RiverstagePicker({ event, anchor, focus, sightline, seats, selected, po
       canvas.removeEventListener('pointerleave', leave)
       canvas.removeEventListener('webglcontextlost', onLost)
     }
-  }, [anchor.stand, camera, controls, event, focus, sightline, gl, invalidate, model, onLost, onZoom, pose, size, unavailableMarker])
+  }, [camera, controls, event, focus, sightline, gl, invalidate, model, onLost, onZoom, pose, size, unavailableMarker])
 
   return (
     <>
-      <hemisphereLight args={['#dae5ff', '#63706f', 2]} />
-      <directionalLight position={[-20, 30, 10]} intensity={1.7} />
+      <color attach="background" args={['#d7e8ed']} />
+      <fog attach="fog" args={['#d7e8ed', 84, 245]} />
+      <hemisphereLight args={['#e1ecff', '#b7aa94', 1.65]} />
+      <directionalLight castShadow position={[-22, 32, 16]} intensity={2.1}
+        shadow-autoUpdate={false} shadow-needsUpdate
+        shadow-mapSize-width={2048} shadow-mapSize-height={2048}
+        shadow-camera-left={-36} shadow-camera-right={36} shadow-camera-top={36}
+        shadow-camera-bottom={-36} shadow-camera-far={100} shadow-normalBias={0.035} />
       <primitive object={model.group} />
       <primitive object={ticketChecks} />
       <primitive object={unavailableMarker.marker} />
@@ -285,7 +310,7 @@ function RiverstagePicker({ event, anchor, focus, sightline, seats, selected, po
 export default function BookingScene(props: Props) {
   if (props.event.venue === 'stadium') return <StadiumPicker {...props} />
   return (
-    <Canvas frameloop="demand" dpr={[1, 1.5]} camera={{ fov: 53, near: 0.08, far: 240 }}
+    <Canvas shadows frameloop="demand" dpr={[1, 1.5]} camera={{ fov: 53, near: 0.08, far: 420 }}
       gl={{ antialias: true, toneMapping: T.NoToneMapping }}>
       <RiverstagePicker {...props} />
     </Canvas>

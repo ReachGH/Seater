@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { PerspectiveCamera, Vector3 } from 'three'
 import { bowl, count, position, rows, span, stands } from '../src/seats.ts'
+import { riverPose, riverSections } from '../src/riverLayout.ts'
 import { launch } from './preview.mjs'
 
 const { browser, url, close } = await launch()
@@ -18,18 +19,14 @@ async function venueBox(page, area) {
   return canvas.boundingBox()
 }
 
-async function riverChair(page) {
-  const { x, y, width, height } = await venueBox(page)
-  const camera = new PerspectiveCamera(53, width / height, 0.08, 240)
-  const centre = new Vector3(0, 0.5, -6)
-  camera.position.setFromSphericalCoords(Math.max(36, 38 * height / width), Math.PI / 2 - 0.74, 0.28).add(centre)
-  camera.lookAt(centre)
-  camera.updateMatrixWorld()
-  const point = new Vector3((5 - 5.5) * 0.57, 2 * 0.19 + 0.58, 2 * 0.9 + 0.13).project(camera)
-  return { x: x + (point.x + 1) * width / 2, y: y + (1 - point.y) * height / 2 }
+async function riverChair(page, seat, area) {
+  const { box, perspective } = await venueProjection(page, area)
+  const { point, yaw } = riverPose(seat)
+  point.add(new Vector3(0.13 * Math.sin(yaw), 0.55, 0.13 * Math.cos(yaw))).project(perspective)
+  return { x: box.x + (point.x + 1) * box.width / 2, y: box.y + (1 - point.y) * box.height / 2 }
 }
 
-async function stadiumProjection(page, stand) {
+async function venueProjection(page, stand) {
   const box = await venueBox(page, stand)
   const { eye, rotation, fov } = await page.locator('.full-venue-viewport canvas').evaluate((canvas) => ({ ...canvas.dataset }))
   const perspective = new PerspectiveCamera(Number(fov), box.width / box.height, 0.075, 3500)
@@ -40,13 +37,13 @@ async function stadiumProjection(page, stand) {
 }
 
 async function stadiumChair(page, seat) {
-  const { box, perspective } = await stadiumProjection(page, seat.stand)
+  const { box, perspective } = await venueProjection(page, seat.stand)
   const point = position(seat).point.add(new Vector3(0, 0.55, 0)).project(perspective)
   return { x: box.x + (point.x + 1) * box.width / 2, y: box.y + (1 - point.y) * box.height / 2 }
 }
 
 async function checkMiddleSectionFrame(page) {
-  const { perspective } = await stadiumProjection(page, 'b1')
+  const { perspective } = await venueProjection(page, 'b1')
   const center = stands.indexOf('b1') * span
   const middle = rows.filter((row) => row.tier === 1)
   for (const angle of [center - span / 2, center + span / 2]) {
@@ -107,7 +104,7 @@ try {
   }
   await page.getByRole('link', { name: 'Choose seats for Late Night Live' }).click()
   assert.match(page.url(), /\/events\/late-night-live$/)
-  const mapSeat = await riverChair(page)
+  const mapSeat = await riverChair(page, { stand: 'centre', row: 3, seat: 5 })
   assert.equal(await page.getByLabel('Row', { exact: true }).count(), 0)
   assert.equal(await button('Review order').isDisabled(), true)
   await page.mouse.click(mapSeat.x, mapSeat.y)
@@ -330,6 +327,24 @@ try {
   assert.equal(await receipt(), riverReference)
   await button('Start over').click()
   assert.equal(await button('Review order').isDisabled(), true)
+  assert.equal(await page.locator('.map-section').count(), 9)
+  for (const section of riverSections) {
+    await button('Section ' + section.label).click()
+    const { perspective } = await venueProjection(page, section.id)
+    for (const row of [1, section.rows]) {
+      for (const seat of [1, section.width]) {
+        const corner = riverPose({ stand: section.id, row, seat }).point.project(perspective)
+        assert(Math.abs(corner.x) < 0.96 && Math.abs(corner.y) < 0.96, section.label + ' fits in the camera')
+      }
+    }
+  }
+  for (const seat of [22, 21]) {
+    const p = await riverChair(page, { stand: 'rear-right', row: 10, seat }, 'rear-right')
+    await page.mouse.click(p.x, p.y)
+    assert((await order.innerText()).includes('Rear Right · Row 10 · Seat ' + seat))
+  }
+  assert.equal(await order.locator('li').count(), 2)
+  await button('Clear seats').click()
   await page.goto(url + friendly)
   assert.match(await order.innerText(), /B1 · Row 8 · Seat 44/)
 

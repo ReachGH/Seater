@@ -65,5 +65,5 @@ export default function SeatView({ venueId, seat, showChair, onLost }: Sightline
       canvas.removeEventListener('webglcontextlost', onLost)
     }
   }, [camera, gl, invalidate, onLost, seat, showChair, venueId])
-  return <color attach="background" args={[venueId === 'riverstage' ? '#8b9dc4' : '#93c7ef']} />
+  return venueId === 'riverstage' ? null : <color attach="background" args={['#93c7ef']} />
 }

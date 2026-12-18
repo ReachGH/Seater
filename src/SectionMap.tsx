@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { rowCount, rows, span } from './seats'
 import { venues } from './venues'
+import { riverSections } from './riverLayout'
 import type { SeaterEvent } from './catalog'
 
 function point(angle: number, depth: number) {
@@ -36,7 +37,7 @@ export default function SectionMap({ venue, section, tier, ticketSection, ticket
   return (
     <svg className="section-map" ref={map} role="group" aria-label="Venue section map"
       onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(null) }}
-      viewBox={stadium ? '-151 -103 302 206' : '0 0 244 150'}>
+      viewBox={stadium ? '-151 -103 302 206' : '0 0 260 155'}>
       {stadium ? (
         <g aria-hidden="true">
           <rect className="plan-track" x="-86" y="-40" width="172" height="80" rx="40" />
@@ -46,18 +47,21 @@ export default function SectionMap({ venue, section, tier, ticketSection, ticket
         </g>
       ) : (
         <g aria-hidden="true">
-          <rect className="plan-track" x="52" y="13" width="140" height="33" rx="8" />
-          <text x="122" y="33" className="plan-stage">Stage</text>
+          <path className="plan-track" d="M67 4H193V22Q130 32 67 22Z" />
+          <text x="130" y="19" className="plan-stage">Stage</text>
         </g>
       )}
       {blocks.map(({ id, label, index, level, key }) => {
         const [inner, outer] = bands[level]
-        const [x, y] = stadium ? point(index * span, (inner + outer) / 2) : [45 + index * 77, 96]
+        const bank = stadium ? level : riverSections[index].level
+        const blockWidth = 68 + bank * 6
+        const [x, y] = stadium ? point(index * span, (inner + outer) / 2)
+          : [130 + (riverSections[index].column - 1) * (blockWidth + 5), 51 + bank * 40]
         const active = section === id && tier === level
         const hasTickets = ticketSection === id && ticketTier === level
         const name = 'Section ' + label + (level ? ', ' + tierNames[level].toLowerCase() + ' tier' : '')
         return (
-          <g key={key} className="map-section" data-tier={level} role="button"
+          <g key={key} className="map-section" data-tier={bank} role="button"
             tabIndex={(focused ?? section + tier) === key ? 0 : -1} aria-label={name}
             data-has-tickets={hasTickets || undefined}
             aria-description={hasTickets ? 'Contains your selected seats' : undefined}
@@ -76,11 +80,13 @@ export default function SectionMap({ venue, section, tier, ticketSection, ticket
               const current = peers.findIndex((block) => block.key === key)
               const destination = levelStep ? blocks.find((block) => block.id === id && block.level === level + levelStep)
                 : peers[(current + step + peers.length) % peers.length]
-              const target = blocks.findIndex((block) => block.key === destination?.key)
+              const target = stadium ? blocks.findIndex((block) => block.key === destination?.key)
+                : (index + step - levelStep * 3 + blocks.length) % blocks.length
               map.current?.querySelectorAll<SVGGElement>('.map-section')[target]?.focus()
             }}>
             <title>{stadium ? label + ' · ' + tierNames[level] : name}{hasTickets && ' · Your seats'}</title>
-            {stadium ? <path d={stadiumBlock(index, level)} /> : <rect x={x - 34} y="57" width="68" height="77" rx="7" />}
+            {stadium ? <path d={stadiumBlock(index, level)} /> :
+              <rect x={x - blockWidth / 2} y={y - 17} width={blockWidth} height="34" rx="5" />}
             <text x={x} y={y} dy=".35em">{label}</text>
           </g>
         )
