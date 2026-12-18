@@ -17,7 +17,7 @@ import {
   type State,
 } from './seats'
 import { isSold } from './ticketing'
-import { addGlowingChairs, selectedChairColor, stadiumBackrest } from './chairs'
+import { selectedChairColor } from './chairs'
 
 // The upper deck stops short of the two ends. All of its detailing
 // follows the same arc limits as the selectable seats.
@@ -513,14 +513,6 @@ export function seating(group: T.Group, night: boolean, unavailableSeat = isSold
   function getTarget({ stand, row, seat }: Selection) {
     return targets[offsets[row - 1].get(stand)! + seat - 1]
   }
-  function glowTickets(seats: Selection[]) {
-    const glowing = seats.map(getTarget)
-    for (const seat of glowing) {
-      if (seat.detail >= 0) hide(detailed, seat.detail)
-      else hide(seat.batch, seat.index)
-    }
-    addGlowingChairs(group, geometry, glowing, stadiumBackrest)
-  }
   let focused: SeatTarget | undefined
   function updateHalo() {
     const inOrder = focused !== undefined && tickets.has(focused)
@@ -638,7 +630,6 @@ export function seating(group: T.Group, night: boolean, unavailableSeat = isSold
     highlight,
     markTickets,
     markSection,
-    glowTickets,
     chairDetail,
     labelEdges,
   }

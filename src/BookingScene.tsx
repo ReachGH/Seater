@@ -8,18 +8,20 @@ import { V } from './geometry'
 import { buildRiverstage } from './riverstage'
 import { sectionOutlineColor, ticketOutlineColor } from './sectionOutline'
 import { createUnavailableMarker } from './unavailableMarker'
+import { moveOrbit, type MoveVenue } from './VenueMovement'
+import SeatView, { type Sightline } from './SeatView'
 import { isUnavailable, keyOf, venues, type Seat } from './venues'
 
-export type ZoomControls = { zoom: (factor: number) => void; reset: () => void }
+export type VenueControls = { zoom: (factor: number) => void; reset: () => void; resetView: () => void; move: MoveVenue }
 type Props = {
   event: SeaterEvent
   anchor: Seat
   focus: Seat | null
+  sightline: Sightline | null
   seats: Seat[]
   selected: ReadonlySet<string>
   pose: RefObject<OrbitPose | null>
-  pan: RefObject<boolean>
-  controls: RefObject<ZoomControls | null>
+  controls: RefObject<VenueControls | null>
   onZoom: (zoomed: boolean) => void
   onPick: (seat: Seat) => void
   onHover: (seat: Seat | null) => void
@@ -29,7 +31,7 @@ type Props = {
 const idle = () => false
 const noop = () => {}
 
-function StadiumPicker({ event, anchor, focus, seats, pose, pan, controls, onZoom, onPick, onHover, onLost }: Props) {
+function StadiumPicker({ event, anchor, focus, sightline, seats, pose, controls, onZoom, onPick, onHover, onLost }: Props) {
   const stadium = useRef<Controls | null>(null)
   const marker = useRef<HTMLButtonElement>(null)
   const preview = useRef<HTMLDivElement>(null)
@@ -38,18 +40,21 @@ function StadiumPicker({ event, anchor, focus, seats, pose, pan, controls, onZoo
   const onSeat = useCallback((seat: Seat, clicked: boolean) => {
     if (clicked) pick.current(seat)
   }, [])
+  const unavailable = useCallback((seat: Seat) => isUnavailable(event, seat), [event])
   const booking = useMemo(() => ({
     pose,
-    pan,
     focus,
-    unavailable: (seat: Seat) => isUnavailable(event, seat),
+    sightline,
+    unavailable,
     onLost,
-  }), [event, focus, onLost, pan, pose])
+  }), [focus, sightline, onLost, pose, unavailable])
 
   useLayoutEffect(() => {
     controls.current = {
       zoom: (factor) => stadium.current?.zoom(factor),
       reset: () => stadium.current?.resetZoom(),
+      resetView: () => stadium.current?.reset(),
+      move: (...movement) => stadium.current?.roam?.(...movement),
     }
     return () => { controls.current = null }
   }, [controls])
@@ -62,8 +67,9 @@ function StadiumPicker({ event, anchor, focus, seats, pose, pan, controls, onZoo
   )
 }
 
-function RiverstagePicker({ event, anchor, focus, seats, selected, pose, pan, controls, onZoom, onPick, onHover, onLost }: Props) {
-  const { gl, camera, size, invalidate } = useThree()
+function RiverstagePicker({ event, anchor, focus, sightline, seats, selected, pose, controls, onZoom, onPick, onHover, onLost }: Props) {
+  const { gl, camera: sharedCamera, size, invalidate } = useThree()
+  const camera = sharedCamera as T.PerspectiveCamera
   const model = useMemo(buildRiverstage, [])
   const callbacks = useRef({ onPick, onHover })
   useLayoutEffect(() => { callbacks.current = { onPick, onHover } }, [onPick, onHover])
@@ -76,21 +82,25 @@ function RiverstagePicker({ event, anchor, focus, seats, selected, pose, pan, co
   const ticketSection = seats[0]?.stand
   useLayoutEffect(() => {
     for (const [stand, outline] of model.outlines) {
-      outline.visible = stand === section || stand === ticketSection
+      outline.visible = !sightline && (stand === section || stand === ticketSection)
       outline.material.color.set(stand === ticketSection ? ticketOutlineColor : sectionOutlineColor)
     }
     const color = new T.Color()
     for (const [index, seat] of model.seats.entries()) {
       color.set(selected.has(keyOf(seat)) ? selectedChairColor : isUnavailable(event, seat) ? '#6e7480'
-        : seat.stand === section ? '#c2cdff' : '#a4aff6')
+        : !sightline && seat.stand === section ? '#c2cdff' : '#a4aff6')
       model.chairs.setColorAt(index, color)
     }
     model.chairs.instanceColor!.needsUpdate = true
     invalidate()
-  }, [event, model, selected, section, ticketSection, invalidate])
+  }, [event, model, selected, section, ticketSection, invalidate, sightline])
 
   useLayoutEffect(() => {
+    if (sightline) return
     const canvas = gl.domElement
+    camera.fov = 53
+    camera.near = 0.08
+    camera.updateProjectionMatrix()
     const yaw = { left: -0.12, centre: 0.28, right: 0.48 }[anchor.stand] ?? 0.28
     const current = pose.current ?? { yaw: focus ? Math.PI : yaw, pitch: 0.74, zoom: 1 }
     const previousEye = camera.position.clone()
@@ -172,7 +182,7 @@ function RiverstagePicker({ event, anchor, focus, seats, selected, pose, pan, co
       hover(null)
       if (before > 0) zoom(gap() / before)
       else if (pointers.size === 1) {
-        if (pan.current && focus || e.shiftKey) {
+        if (e.shiftKey) {
           panOrbit(current, camera as T.PerspectiveCamera, dx, dy, distance, size.height)
         } else {
           current.yaw -= dx * 0.005
@@ -199,8 +209,21 @@ function RiverstagePicker({ event, anchor, focus, seats, selected, pose, pan, co
       zoom(Math.exp(-T.MathUtils.clamp(pixels, -140, 140) * 0.0018))
     }
     const leave = () => hover(null)
-    controls.current = { zoom, reset: () => zoom(1 / current.zoom) }
-    const animate = canvas.dataset.mode && !matchMedia('(prefers-reduced-motion: reduce)').matches
+    controls.current = { zoom, reset: () => zoom(1 / current.zoom),
+      resetView: () => {
+        current.yaw = focus ? Math.PI : yaw
+        current.pitch = 0.74
+        current.offset = undefined
+        zoom(1 / current.zoom)
+      },
+      move: (right, up, forward, seconds) => {
+        if (flight !== undefined) return
+        hover(null)
+        moveOrbit(current, distance, right, up, forward, seconds)
+        render()
+      },
+    }
+    const animate = canvas.dataset.mode === 'overview' && !matchMedia('(prefers-reduced-motion: reduce)').matches
     canvas.dataset.mode = 'overview'
     canvas.dataset.area = focus ? focus.stand : 'venue'
     render()
@@ -245,7 +268,7 @@ function RiverstagePicker({ event, anchor, focus, seats, selected, pose, pan, co
       canvas.removeEventListener('pointerleave', leave)
       canvas.removeEventListener('webglcontextlost', onLost)
     }
-  }, [anchor.stand, camera, controls, event, focus, gl, invalidate, model, onLost, onZoom, pan, pose, size, unavailableMarker])
+  }, [anchor.stand, camera, controls, event, focus, sightline, gl, invalidate, model, onLost, onZoom, pose, size, unavailableMarker])
 
   return (
     <>
@@ -254,6 +277,7 @@ function RiverstagePicker({ event, anchor, focus, seats, selected, pose, pan, co
       <primitive object={model.group} />
       <primitive object={ticketChecks} />
       <primitive object={unavailableMarker.marker} />
+      {sightline && <SeatView venueId="riverstage" {...sightline} onLost={onLost} />}
     </>
   )
 }

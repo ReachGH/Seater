@@ -4,6 +4,8 @@ import * as T from 'three'
 import { clamp, stands, span, position, rows, type Selection, type State } from './seats'
 import { sectionOutline, ticketOutlineColor } from './sectionOutline'
 import { createUnavailableMarker } from './unavailableMarker'
+import { moveOrbit, type MoveVenue } from './VenueMovement'
+import SeatView, { type Sightline } from './SeatView'
 import { disposeGroup, selectedChairChecks, stadiumBackrest } from './chairs'
 import { architecture, plaza } from './architecture'
 import { seating } from './bowl'
@@ -36,6 +38,7 @@ export type Controls = {
   reset: () => void
   resetZoom: () => void
   move: (direction: Direction, source: string, active: boolean) => void
+  roam?: MoveVenue
 }
 type Props = {
   state: State
@@ -51,7 +54,7 @@ type Props = {
   booking?: {
     pose: RefObject<OrbitPose | null>
     focus: Selection | null
-    pan: RefObject<boolean>
+    sightline: Sightline | null
     unavailable: (seat: Selection) => boolean
     onLost: () => void
   }
@@ -145,6 +148,9 @@ function Scene({
   const free = view === 'free'
   const firstPerson = inside || free
   const unavailable = booking?.unavailable
+  const sightline = booking?.sightline
+  const viewSeat = sightline?.seat
+  const viewPoint = useMemo(() => viewSeat ? position(viewSeat).point : null, [viewSeat])
   const focus = booking?.focus
   const sectionPose = useMemo(() => focus ? position(focus) : null, [focus])
   const sectionStand = focus?.stand
@@ -186,7 +192,7 @@ function Scene({
     [model],
   )
 
-  const occupiedSeat = inside ? selected : sectionPose?.point ?? null
+  const occupiedSeat = inside ? selected : viewPoint ?? sectionPose?.point ?? null
   useLayoutEffect(() => {
     model.chairDetail(occupiedSeat)
     model.crowd.group.visible = state.crowd
@@ -202,9 +208,9 @@ function Scene({
     invalidate()
   }, [model, ticketSeats, invalidate])
   useLayoutEffect(() => {
-    model.markSection(sectionStand, sectionTier)
+    model.markSection(sightline ? undefined : sectionStand, sectionTier)
     invalidate()
-  }, [model, sectionStand, sectionTier, invalidate])
+  }, [model, sectionStand, sectionTier, sightline, invalidate])
   useLayoutEffect(() => {
     const pin = model.lastSeatMarker
     pin.visible = free && !!lastSeated
@@ -250,6 +256,7 @@ function Scene({
   }, [stand, selected, selection, eye, inside, free, view, gl, controls, projectMarker, booking])
 
   useLayoutEffect(() => {
+    if (sightline) return
     const canvas = gl.domElement
     const { width: w, height: h } = size
     const mobile = w <= 800 || h <= 590
@@ -429,6 +436,8 @@ function Scene({
       if (booking) booking.pose.current = pose.current
       resolveDestination()
       finishCamera()
+      // Resizing the drawing buffer can expose a blank frame during booking.
+      if (booking) return
       window.clearTimeout(settle)
       setDpr(moving ? Math.min(maxDpr, 0.86) : maxDpr)
       if (moving)
@@ -462,7 +471,7 @@ function Scene({
       press = undefined
       pointers.clear()
       window.clearTimeout(settle)
-      setDpr(Math.min(maxDpr, 0.86))
+      if (!booking) setDpr(Math.min(maxDpr, 0.86))
       canvas.dataset.moving = 'true'
       onMoving(true)
       let start: number | undefined
@@ -472,7 +481,7 @@ function Scene({
         const t = progress * progress * (3 - 2 * progress)
         if (progress === 1) {
           finishCamera()
-          setDpr(maxDpr)
+          if (!booking) setDpr(maxDpr)
           stopFlight()
           return
         }
@@ -600,7 +609,12 @@ function Scene({
       event.preventDefault()
       setDirection(direction, event.code || key, down)
     }
-    controls.current = { reset, resetZoom, zoom, move: setDirection }
+    controls.current = { reset, resetZoom, zoom, move: setDirection, roam: (right, up, forward, seconds) => {
+      if (!booking || flight !== undefined) return
+      clearHover()
+      moveOrbit(pose.current, distance, right, up, forward, seconds)
+      draw(true)
+    } }
     const pointers = new Map<number, T.Vector2>()
     const gap = () => {
       const [a, b] = Array.from(pointers.values())
@@ -631,7 +645,7 @@ function Scene({
         return
       }
       const p = pose.current
-      if (booking && ((sectionPose && booking.pan.current) || e.shiftKey || (e.buttons & 2))) {
+      if (booking && (e.shiftKey || (e.buttons & 2))) {
         panOrbit(p, cam, dx, dy, distance, h)
         draw(true)
         return
@@ -736,21 +750,26 @@ function Scene({
     onSeat,
     onPreview,
     booking,
+    sightline,
   ])
   return <>
     <primitive object={model.group} />
-    {outline && !focusHasTickets && <primitive object={outline.group} />}
-    {ticketOutline && <primitive object={ticketOutline.group} />}
+    {outline && <primitive object={outline.group} visible={!sightline && !focusHasTickets} />}
+    {ticketOutline && <primitive object={ticketOutline.group} visible={!sightline} />}
     {ticketChecks && <primitive object={ticketChecks} />}
     {unavailableMarker && <primitive object={unavailableMarker.marker} />}
+    {sightline && booking && <SeatView venueId="stadium" {...sightline} onLost={booking.onLost} />}
   </>
 }
+
+const bookingDpr: [number, number] = [1, 1.5]
 
 export default function Viewer(props: Props) {
   return (
     <Canvas
       shadows={{ type: T.PCFShadowMap }}
       frameloop="demand"
+      dpr={props.booking ? bookingDpr : undefined}
       gl={{ antialias: true, alpha: true, toneMapping: T.NoToneMapping }}
       camera={{ near: 0.045, far: 3500 }}
       fallback={<p>This viewer needs WebGL 2. Please enable hardware acceleration.</p>}

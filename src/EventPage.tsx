@@ -1,17 +1,17 @@
-import { Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  ArrowLeft, ArrowRight, Armchair, CalendarDays, Check, ChevronDown, Eye, List, Map, MapPin, Minus,
-  MousePointer2, Move, Plus, Scan, Ticket, X,
+  ArrowLeft, ArrowRight, Armchair, CalendarDays, Check, ChevronDown, Eye, Map, MapPin, Minus,
+  MousePointer2, Plus, Ticket, X,
 } from 'lucide-react'
 import { firstEventId, money, type SeaterEvent } from './catalog'
-import BookingScene, { type ZoomControls } from './BookingScene'
+import BookingScene, { type VenueControls } from './BookingScene'
+import VenueMovement from './VenueMovement'
 import type { OrbitPose } from './Viewer'
 import { togetherNotice, useEventOrder } from './eventOrder'
 import SectionMap, { tierNames } from './SectionMap'
 import { rows, tiers } from './seats'
 import { initialSeat, isUnavailable, keyOf, labelOf, rowSeats, seatPrice, validSeat, venues, type Seat, type Venue } from './venues'
 
-const SeatView = lazy(() => import('./SeatView'))
 type BookingScreen = { kind: 'review' } | { kind: 'preview'; seat: Seat }
 
 function currentScreen(event: SeaterEvent): BookingScreen | null {
@@ -96,11 +96,12 @@ function SeatKey() {
   )
 }
 
-function SeatRows({ event, venue, order, preview, onEmpty }: {
+function SeatRows({ event, venue, order, preview, previewedSeat, onEmpty }: {
   event: SeaterEvent
   venue: Venue
   order: Order
   preview?: (seat: Seat) => void
+  previewedSeat?: string
   onEmpty: () => void
 }) {
   const list = useRef<HTMLUListElement | null>(null)
@@ -122,6 +123,7 @@ function SeatRows({ event, venue, order, preview, onEmpty }: {
           <div className="seat-row-details">
             <strong>{labelOf(venue, seat)}</strong>
             {preview && <button className="seat-preview-link" onClick={() => preview(seat)}
+              aria-pressed={previewedSeat === keyOf(seat)}
               aria-label={'Preview ' + labelOf(venue, seat)}><Eye aria-hidden="true" /> Preview seat view</button>}
           </div>
           <span>{money(event, seatPrice(event, seat))}</span>
@@ -146,14 +148,13 @@ export default function EventPage({ event }: { event: SeaterEvent }) {
   const [focus, setFocus] = useState<Seat>(initial)
   const [cameraFocus, setCameraFocus] = useState<Seat | null>(null)
   const [mapOpen, setMapOpen] = useState(false)
-  const [panning, setPanning] = useState(false)
-  const pan = useRef(false)
   const [list, setList] = useState(false)
+  const [revealedSeat, setRevealedSeat] = useState<Seat | null>(null)
   const [zoomed, setZoomed] = useState(false)
   const [hover, setHover] = useState<Seat | null>(null)
   const [status, setStatus] = useState('')
   const pickerPose = useRef<OrbitPose | null>(null)
-  const zoomControls = useRef<ZoomControls | null>(null)
+  const venueControls = useRef<VenueControls | null>(null)
   const dialog = useRef<HTMLDialogElement | null>(null)
   const reviewTitle = useRef<HTMLHeadingElement | null>(null)
   const reviewScroll = useRef<HTMLDivElement | null>(null)
@@ -188,9 +189,10 @@ export default function EventPage({ event }: { event: SeaterEvent }) {
   }, [reviewing, order.seats.length, focusPicker])
 
   useLayoutEffect(() => {
+    setRevealedSeat(null)
     if (viewSeat && has3D) {
+      if (!wasPreviewing.current) backToSeats.current?.focus({ preventScroll: true })
       wasPreviewing.current = true
-      backToSeats.current?.focus()
     } else if (wasPreviewing.current) {
       wasPreviewing.current = false
       if (!reviewing) focusPicker()
@@ -216,25 +218,16 @@ export default function EventPage({ event }: { event: SeaterEvent }) {
   const activeTier = event.venue === 'stadium' ? rows[focus.row - 1].tier : 0
   const row = rowSeats(venue, focus.stand, focus.row)
   const latest = order.seats.at(-1)
-  const quickFocus = latest ?? focus
-  const quickRow = latest ? rowSeats(venue, latest.stand, latest.row) : row
-  const quickSection = venue.sections.find(({ id }) => id === quickFocus.stand)!
-  const quickLabel = quickSection.label + ' · Row ' + quickFocus.row
-  const quickTier = event.venue === 'stadium' ? rows[quickFocus.row - 1].tier : 0
-  const showQuickSection = !cameraFocus || quickFocus.stand !== focus.stand || quickTier !== activeTier
-  const quickCentre = latest
-    ? (Math.min(...order.seats.map(({ seat }) => seat)) + Math.max(...order.seats.map(({ seat }) => seat))) / 2
-    : focus.seat
-  const nearbyStart = Math.max(0, Math.min(Math.floor(quickCentre) - 4, quickRow.length - 7))
-  const nearby = order.seats.length > 5
-    ? quickRow.filter((seat) => !order.selected.has(keyOf(seat)) && !order.restriction(seat))
-    : quickRow.slice(nearbyStart, nearbyStart + 7)
+  const ticketTier = latest && event.venue === 'stadium' ? rows[latest.row - 1].tier : 0
   const countLabel = order.seats.length === 1 ? '1 seat' : order.seats.length + ' seats'
   const unavailable3D = useCallback(() => {
     setHas3D(false)
   }, [])
   const showList = list || !has3D
   const previewing = has3D && !!viewSeat
+  const canReveal = !!viewSeat && order.selected.has(keyOf(viewSeat))
+  const showChair = canReveal && revealedSeat === viewSeat
+  const sightline = useMemo(() => viewSeat ? { seat: viewSeat, showChair } : null, [viewSeat, showChair])
 
   function changeSection(id: string, fromMap = false, tier = 0) {
     const next = initialSeat(venue, id)
@@ -252,6 +245,7 @@ export default function EventPage({ event }: { event: SeaterEvent }) {
     if (fromMap) {
       setList(false)
       if (mapOpen) closeMap()
+      if (previewing) closeScreen()
     }
   }
 
@@ -266,15 +260,15 @@ export default function EventPage({ event }: { event: SeaterEvent }) {
     }
   }
 
-  function showVenue() {
-    pickerPose.current = null
+  const showVenue = useCallback(() => {
     setZoomed(false)
     setHover(null)
     setStatus('')
-    pan.current = false
-    setPanning(false)
-    setCameraFocus(null)
-  }
+    if (cameraFocus) {
+      pickerPose.current = null
+      setCameraFocus(null)
+    } else venueControls.current?.resetView()
+  }, [cameraFocus])
 
   function closeMap() {
     setMapOpen(false)
@@ -329,19 +323,34 @@ export default function EventPage({ event }: { event: SeaterEvent }) {
   }
 
   function openPreview(seat: Seat) {
-    if (!has3D || previewing) return
+    if (!has3D || (viewSeat && keyOf(viewSeat) === keyOf(seat))) return
     setHover(null)
     setMapOpen(false)
-    openScreen({ kind: 'preview', seat })
+    const next: BookingScreen = { kind: 'preview', seat }
+    if (!viewSeat) {
+      openScreen(next)
+      return
+    }
+    if (currentScreen(event)) {
+      history.replaceState({ ...history.state, seater: { event: event.id, screen: next } }, '')
+    } else {
+      const url = new URL(location.href)
+      url.searchParams.set('stand', seat.stand)
+      url.searchParams.set('row', String(seat.row))
+      url.searchParams.set('seat', String(seat.seat))
+      history.replaceState(history.state, '', url)
+    }
+    setScreen(next)
   }
 
-  const openSeatView = has3D && !previewing ? openPreview : undefined
+  const openSeatView = has3D ? openPreview : undefined
+  const previewedSeat = viewSeat ? keyOf(viewSeat) : undefined
   const orderAction = order.receipt ? 'View tickets' : 'Review order'
   const message = hover && !previewing
     ? labelOf(venue, hover) + ' · ' + (isUnavailable(event, hover) ? 'Unavailable' : money(event, seatPrice(event, hover)))
     : previewing ? 'Approximate view · Drag to look around'
       : order.receipt ? 'Drag to rotate.' : cameraFocus
-      ? panning ? 'Drag to move around. Tap a chair to select it.' : 'Drag to rotate. Tap a chair to select it.'
+      ? 'Drag to rotate. Tap a chair to select it.'
       : 'Choose a section for a closer view, or tap a chair.'
   const rowPicker = (
     <label className="section-select">
@@ -395,119 +404,89 @@ export default function EventPage({ event }: { event: SeaterEvent }) {
                       aria-expanded={mapOpen} onClick={() => setMapOpen(!mapOpen)}>
                       <Map aria-hidden="true" /> Sections
                     </button>
-                    <label className="section-select">
-                      <span>Section</span>
-                      <select aria-label="Section" value={section.id} onChange={(event) => changeSection(event.target.value)}>
-                        {venue.sections.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-                      </select>
-                      <ChevronDown aria-hidden="true" />
-                    </label>
-                    {has3D && (
-                      <button className="seater-secondary view-toggle" onClick={() => {
-                        setList(!list)
-                        setMapOpen(false)
-                        setStatus('')
-                        setHover(null)
-                      }}>
-                        {showList ? <Armchair aria-hidden="true" /> : <List aria-hidden="true" />}
-                        {showList ? '3D view' : 'Seat list'}
-                      </button>
-                    )}
                   </div>
                 </>
               )}
             </div>
-            {previewing && viewSeat ? (
-              <div className="seat-viewport preview-viewport" aria-label="3D seat sightline">
-                <ViewBoundary onError={unavailable3D}>
-                  <Suspense fallback={<div className="scene-loading" role="status">Loading seat view…</div>}>
-                    <SeatView key={keyOf(viewSeat)} event={event} seat={viewSeat} selectedSeats={order.seats} onLost={unavailable3D} />
-                  </Suspense>
-                </ViewBoundary>
-              </div>
-            ) : showList ? (
+            {showList && !previewing && (
               <div className="seat-list" id="numbered-seats">
                 {!has3D && <p>3D is unavailable on this device. Choose seats from the list.</p>}
+                <label className="section-select">
+                  <span>Section</span>
+                  <select aria-label="Section" value={section.id} onChange={(event) => changeSection(event.target.value)}>
+                    {venue.sections.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+                  </select>
+                  <ChevronDown aria-hidden="true" />
+                </label>
                 {rowPicker}
                 <div className="list-grid">
                   <SeatButtons seats={row} event={event} venue={venue} order={order} pick={pick} />
                 </div>
                 <SeatKey />
               </div>
-            ) : (
-              <div className="seat-viewport full-venue-viewport" aria-label="Interactive 3D seat picker">
+            )}
+            {has3D && (
+              <div hidden={showList && !previewing}
+                className={'seat-viewport ' + (previewing ? 'preview-viewport' : 'full-venue-viewport')}
+                aria-label={previewing ? '3D seat sightline' : 'Interactive 3D seat picker'}>
                 <ViewBoundary onError={unavailable3D}>
                   <BookingScene event={event} anchor={anchor} focus={cameraFocus} seats={order.seats} selected={order.selected}
-                    pose={pickerPose} pan={pan} controls={zoomControls}
+                    pose={pickerPose} controls={venueControls} sightline={sightline}
                     onPick={(seat) => pick(seat, true)}
                     onHover={setHover} onZoom={setZoomed} onLost={unavailable3D} />
                 </ViewBoundary>
-                {status && <p className="pick-feedback">{status}</p>}
-                {cameraFocus && (
+                {previewing && canReveal && (
+                  <button className="seater-secondary show-glowing-seat" onClick={() => setRevealedSeat(showChair ? null : viewSeat)}>
+                    {showChair ? <Eye aria-hidden="true" /> : <Armchair aria-hidden="true" />}
+                    {showChair ? 'Back to seat view' : 'Show selected seat'}
+                  </button>
+                )}
+                {!previewing && !showList && (
                   <>
-                    <button className="seater-secondary venue-pan" aria-pressed={panning} onClick={() => {
-                      pan.current = !pan.current
-                      setPanning(pan.current)
-                    }}><Move aria-hidden="true" /> Pan</button>
-                    <button className="seater-secondary venue-reset" onClick={showVenue}>
-                      <Scan aria-hidden="true" /> Full venue
-                    </button>
+                    {status && <p className="pick-feedback">{status}</p>}
+                    <VenueMovement controls={venueControls} enabled={!reviewing && !mapOpen} reset={showVenue} />
+                    <div className="pick-zoom">
+                      <button className="reset-picking-zoom" inert={!zoomed}
+                        onClick={() => venueControls.current?.reset()}>Reset zoom</button>
+                      <button className="plain-icon" aria-label="Zoom in" onClick={() => venueControls.current?.zoom(1.2)}><Plus /></button>
+                      <button className="plain-icon" aria-label="Zoom out" onClick={() => venueControls.current?.zoom(1 / 1.2)}><Minus /></button>
+                    </div>
                   </>
                 )}
-                <div className="pick-zoom">
-                  <button className="reset-picking-zoom" inert={!zoomed}
-                    onClick={() => zoomControls.current?.reset()}>Reset zoom</button>
-                  <button className="plain-icon" aria-label="Zoom in" onClick={() => zoomControls.current?.zoom(1.2)}><Plus /></button>
-                  <button className="plain-icon" aria-label="Zoom out" onClick={() => zoomControls.current?.zoom(1 / 1.2)}><Minus /></button>
-                </div>
               </div>
             )}
             <div className="picker-footer">
-              <p><MousePointer2 aria-hidden="true" />{showList && !previewing ? 'Select seats next to each other.' : message}</p>
+              <p><MousePointer2 aria-hidden="true" /><span>{showList && !previewing ? 'Select seats next to each other.' : message}</span></p>
+              {!previewing && !showList && <span className="roam-hint">WASD move · Q lower · E rise · Esc full venue</span>}
+              {!previewing && has3D && <button type="button" className="seat-preview-link picker-list-link" onClick={() => {
+                setList(!list)
+                setMapOpen(false)
+                setStatus('')
+                setHover(null)
+              }}>{showList ? 'Back to 3D' : 'Choose by seat number'}</button>}
             </div>
           </section>
           <aside className="booking-sidebar order-card" aria-label="Order summary">
             <div className="booking-sidebar-scroll">
-              {!previewing && (
-                <section ref={mapRegion} className={'section-guide' + (mapOpen ? ' map-open' : '')} id="section-guide" aria-labelledby="map-title"
-                  onKeyDown={(event) => { if (event.key === 'Escape' && mapOpen) closeMap() }}>
-                  <div className="section-guide-title">
-                    <h2 id="map-title">Choose a section</h2>
-                    <button className="plain-icon section-map-close" aria-label="Close section map" onClick={closeMap}><X /></button>
-                  </div>
-                  <SectionMap venue={event.venue} section={section.id} tier={activeTier}
-                    ticketSection={latest?.stand} ticketTier={quickTier}
-                    choose={(id, tier) => changeSection(id, true, tier)} />
-                  {(event.venue === 'stadium' || latest) && <div className="tier-key">
-                    {event.venue === 'stadium' && tierNames.map((name, tier) => <span key={name} data-tier={tier}>{name}</span>)}
-                    {latest && <span className="ticket-section-key">Your seats</span>}
-                  </div>}
-                </section>
-              )}
-              {!previewing && !showList && !order.receipt && (
-                <div className="quick-pick" role="group" aria-label="Quick seat selection">
-                  <div className="quick-pick-heading">
-                    <div>
-                      <strong>{order.seats.length ? 'Add seats beside yours' : 'Pick a seat number'}</strong>
-                      <span>{latest && quickLabel + ' · '}{money(event, seatPrice(event, quickFocus))} per seat</span>
-                    </div>
-                    {!latest ? rowPicker : showQuickSection && (
-                      <button className="seater-secondary" onClick={() => {
-                        pickerPose.current = null
-                        setZoomed(false)
-                        setHover(null)
-                        setStatus('')
-                        setFocus(quickFocus)
-                        setCameraFocus(quickFocus)
-                      }}>Show section</button>
-                    )}
-                  </div>
-                  {nearby.length ? <div className="list-grid quick-seat-grid">
-                    <SeatButtons seats={nearby} event={event} venue={venue} order={order} pick={pick} />
-                  </div> : <p>No adjacent seats available.</p>}
-                  <SeatKey />
+              <section ref={mapRegion} className={'section-guide' + (mapOpen ? ' map-open' : '')} id="section-guide" aria-labelledby="map-title"
+                onKeyDown={(event) => { if (event.key === 'Escape' && mapOpen) closeMap() }}>
+                <div className="section-guide-title">
+                  <h2 id="map-title">Choose a section</h2>
+                  <button className="plain-icon section-map-close" aria-label="Close section map" onClick={closeMap}><X /></button>
                 </div>
-              )}
+                <SectionMap venue={event.venue} section={section.id} tier={activeTier}
+                  ticketSection={latest?.stand} ticketTier={ticketTier}
+                  choose={(id, tier) => changeSection(id, true, tier)} />
+                <div className="tier-key">
+                  {event.venue === 'stadium' && <div>
+                    {tierNames.map((name, tier) => <span key={name} data-tier={tier}>{name}</span>)}
+                  </div>}
+                  <div>
+                    <span className="current-section-key">Current section</span>
+                    {latest && <span className="ticket-section-key">Your seats</span>}
+                  </div>
+                </div>
+              </section>
               <div className="order-details">
                 <div className="order-card-title">
                   <Ticket aria-hidden="true" /><h2>Your tickets</h2>
@@ -521,7 +500,8 @@ export default function EventPage({ event }: { event: SeaterEvent }) {
                     <p>Select seats to start your order.</p>
                   </div>
                 )}
-                <SeatRows event={event} venue={venue} order={order} preview={openSeatView} onEmpty={focusPicker} />
+                <SeatRows event={event} venue={venue} order={order} preview={openSeatView} previewedSeat={previewedSeat}
+                  onEmpty={previewing ? () => backToSeats.current?.focus() : focusPicker} />
                 {!order.together && <p className="group-note">Your saved seats are separated. Remove seats or clear the order to continue.</p>}
               </div>
             </div>
@@ -536,6 +516,7 @@ export default function EventPage({ event }: { event: SeaterEvent }) {
         <div className="mobile-order">
           <div><strong>{money(event, order.total)}</strong><span>{countLabel}</span></div>
           {latest && openSeatView && <button className="seater-secondary mobile-preview"
+            aria-pressed={previewedSeat === keyOf(latest)}
             onClick={() => openSeatView(latest)}><Eye aria-hidden="true" /> Preview</button>}
           <button disabled={!order.seats.length} className="seater-primary" onClick={openReview}>{orderAction}</button>
         </div>

@@ -51,20 +51,6 @@ export function chairGeometry() {
   return geometry
 }
 
-export function addGlowingChairs(group: T.Group, geometry: T.BufferGeometry, seats: ChairPose[], backrest: typeof stadiumBackrest) {
-  if (!seats.length) return
-  const material = new T.MeshPhongMaterial({
-    color: selectedChairColor, emissive: '#19ff94', emissiveIntensity: 0.65, toneMapped: false,
-  })
-  for (const { point, yaw } of seats) {
-    const chair = new T.Mesh(geometry, material)
-    chair.position.copy(point)
-    chair.rotation.y = yaw
-    group.add(chair)
-  }
-  group.add(selectedChairChecks(seats, backrest))
-}
-
 export function disposeGroup(group: T.Group) {
   const geometries = new Set<T.BufferGeometry>()
   const materials = new Set<T.Material>()
