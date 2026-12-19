@@ -1,7 +1,7 @@
 import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowLeft, ArrowRight, Armchair, CalendarDays, Check, ChevronDown, Eye, Map, MapPin, Minus,
-  MousePointer2, Plus, Ticket, X,
+  Shirt, List, Music, Plus, Ticket, Users, X,
 } from 'lucide-react'
 import { firstEventId, money, type SeaterEvent } from './catalog'
 import BookingScene, { type VenueControls } from './BookingScene'
@@ -152,6 +152,8 @@ export default function EventPage({ event }: { event: SeaterEvent }) {
   const [revealedSeat, setRevealedSeat] = useState<Seat | null>(null)
   const [zoomed, setZoomed] = useState(false)
   const [hover, setHover] = useState<Seat | null>(null)
+  const [crowd, setCrowd] = useState(false)
+  const [performers, setPerformers] = useState(false)
   const [status, setStatus] = useState('')
   const pickerPose = useRef<OrbitPose | null>(null)
   const venueControls = useRef<VenueControls | null>(null)
@@ -346,12 +348,9 @@ export default function EventPage({ event }: { event: SeaterEvent }) {
   const openSeatView = has3D ? openPreview : undefined
   const previewedSeat = viewSeat ? keyOf(viewSeat) : undefined
   const orderAction = order.receipt ? 'View tickets' : 'Review order'
-  const message = hover && !previewing
-    ? labelOf(venue, hover) + ' · ' + (isUnavailable(event, hover) ? 'Unavailable' : money(event, seatPrice(event, hover)))
-    : previewing ? 'Approximate view · Drag to look around'
-      : order.receipt ? 'Drag to rotate.' : cameraFocus
-      ? 'Drag to rotate. Tap a chair to select it.'
-      : 'Choose a section for a closer view, or tap a chair.'
+  const concert = event.venue === 'riverstage'
+  const feedback = status || (hover && labelOf(venue, hover) + ' · ' +
+    (isUnavailable(event, hover) ? 'Unavailable' : money(event, seatPrice(event, hover))))
   const rowPicker = (
     <label className="section-select">
       <span>Row</span>
@@ -431,6 +430,7 @@ export default function EventPage({ event }: { event: SeaterEvent }) {
                 aria-label={previewing ? '3D seat sightline' : 'Interactive 3D seat picker'}>
                 <ViewBoundary onError={unavailable3D}>
                   <BookingScene event={event} anchor={anchor} focus={cameraFocus} seats={order.seats} selected={order.selected}
+                    crowd={crowd} performers={performers}
                     pose={pickerPose} controls={venueControls} sightline={sightline}
                     onPick={(seat) => pick(seat, true)}
                     onHover={setHover} onZoom={setZoomed} onLost={unavailable3D} />
@@ -443,7 +443,7 @@ export default function EventPage({ event }: { event: SeaterEvent }) {
                 )}
                 {!previewing && !showList && (
                   <>
-                    {status && <p className="pick-feedback">{status}</p>}
+                    {feedback && <p className="pick-feedback">{feedback}</p>}
                     <VenueMovement controls={venueControls} enabled={!reviewing && !mapOpen} reset={showVenue} />
                     <div className="pick-zoom">
                       <button className="reset-picking-zoom" inert={!zoomed}
@@ -455,16 +455,24 @@ export default function EventPage({ event }: { event: SeaterEvent }) {
                 )}
               </div>
             )}
-            <div className="picker-footer">
-              <p><MousePointer2 aria-hidden="true" /><span>{showList && !previewing ? 'Select seats next to each other.' : message}</span></p>
-              {!previewing && !showList && <span className="roam-hint">WASD move · Q lower · E rise · Esc full venue</span>}
-              {!previewing && has3D && <button type="button" className="seat-preview-link picker-list-link" onClick={() => {
+            {has3D && <div className="picker-footer">
+              {(!showList || previewing) && <>
+                <button type="button" aria-pressed={crowd} onClick={() => setCrowd(value => !value)}>
+                  <Users aria-hidden="true" />Crowd
+                </button>
+                <button type="button" aria-pressed={performers} onClick={() => setPerformers(value => !value)}>
+                  {concert ? <Music aria-hidden="true" /> : <Shirt aria-hidden="true" />}
+                  {concert ? 'Musicians' : 'Players'}
+                </button>
+              </>}
+              {!previewing && <button type="button" className="picker-list-link"
+                aria-label={showList ? 'Back to 3D' : 'Choose by seat number'} onClick={() => {
                 setList(!list)
                 setMapOpen(false)
                 setStatus('')
                 setHover(null)
-              }}>{showList ? 'Back to 3D' : 'Choose by seat number'}</button>}
-            </div>
+              }}>{showList ? <><ArrowLeft aria-hidden="true" />Back to 3D</> : <><List aria-hidden="true" />Seat list</>}</button>}
+            </div>}
           </section>
           <aside className="booking-sidebar order-card" aria-label="Order summary">
             <div className="booking-sidebar-scroll">

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { PerspectiveCamera, Vector3 } from 'three'
+import { PerspectiveCamera, Quaternion, Vector3 } from 'three'
 import { bowl, count, position, rows, span, stands } from '../src/seats.ts'
 import { riverPose, riverSections } from '../src/riverLayout.ts'
 import { launch } from './preview.mjs'
@@ -105,6 +105,11 @@ try {
   await page.getByRole('link', { name: 'Choose seats for Late Night Live' }).click()
   assert.match(page.url(), /\/events\/late-night-live$/)
   const mapSeat = await riverChair(page, { stand: 'centre', row: 3, seat: 5 })
+  for (const name of ['Crowd', 'Musicians']) {
+    assert.equal(await button(name).getAttribute('aria-pressed'), 'false')
+    await button(name).click()
+    assert.equal(await button(name).getAttribute('aria-pressed'), 'true')
+  }
   assert.equal(await page.getByLabel('Row', { exact: true }).count(), 0)
   assert.equal(await button('Review order').isDisabled(), true)
   await page.mouse.click(mapSeat.x, mapSeat.y)
@@ -137,6 +142,9 @@ try {
   const ticketRows = order.locator('.selected-seats')
   const ticketLayout = await ticketRows.boundingBox()
   await button('Preview Centre · Row 3 · Seat 5').click()
+  assert.equal(await button('Musicians').getAttribute('aria-pressed'), 'true')
+  await button('Crowd').click()
+  assert.equal(await button('Crowd').getAttribute('aria-pressed'), 'false')
   await page.locator('.preview-viewport canvas').waitFor()
   assert(await page.locator('.preview-viewport canvas').evaluate((canvas, picker) => canvas === picker, riverCanvas))
   assert.deepEqual(await page.locator('.preview-viewport').boundingBox(), riverViewport)
@@ -261,14 +269,17 @@ try {
   const highSeat = { stand: 'a3', row: 54, seat: Math.ceil(count('a3', 11) / 2) }
   const highPoint = await stadiumChair(page, highSeat)
   await page.mouse.move(highPoint.x, highPoint.y)
-  assert.match(await page.locator('.picker-footer p').innerText(), /A3 · Row 54 · Seat/, 'The upper row should be visible under the roof')
+  assert.match(await page.locator('.pick-feedback').innerText(), /A3 · Row 54 · Seat/, 'The upper row should be visible under the roof')
   await button('Section B1').click()
   const anchor = { stand: 'b1', row: 11, seat: 33 }
   const taken = await stadiumChair(page, { ...anchor, seat: 31 })
+  await button('Players').click()
+  await button('Crowd').click()
+  assert.equal(await button('Players').getAttribute('aria-pressed'), 'true')
   await page.mouse.move(taken.x, taken.y)
   await page.locator('.full-venue-viewport canvas.seat-unavailable').waitFor()
   const takenCursor = await canvas.evaluate((element) => getComputedStyle(element).cursor)
-  assert.match(await page.locator('.picker-footer p').innerText(), /Seat 31.*Unavailable/)
+  assert.match(await page.locator('.pick-feedback').innerText(), /Seat 31.*Unavailable/)
   const first = await stadiumChair(page, anchor)
   await page.mouse.move(first.x, first.y)
   await page.locator('.full-venue-viewport canvas.seat-unavailable').waitFor({ state: 'hidden' })
@@ -368,8 +379,35 @@ try {
     await venueBox(phone, event === friendly ? 'b1' : 'centre')
     const mobileCanvas = phone.locator('.full-venue-viewport canvas')
     const beforeMobileMove = await mobileCanvas.getAttribute('data-eye')
-    await phone.getByRole('button', { name: 'Move right', exact: true }).tap()
+    const stick = phone.getByRole('button', { name: 'Movement joystick', exact: true })
+    const pad = await stick.boundingBox()
+    assert(pad.y + pad.height <= summary.y, 'The order bar should leave the joystick visible')
+    const touch = await phone.context().newCDPSession(phone)
+    const centre = { x: pad.x + pad.width / 2, y: pad.y + pad.height / 2 }
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [centre] })
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchMove', touchPoints: [{ x: centre.x + 23, y: centre.y - 14 }],
+    })
+    await phone.waitForFunction(eye => document.querySelector('canvas').dataset.eye !== eye, beforeMobileMove)
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await touch.detach()
     assert.notEqual(await mobileCanvas.getAttribute('data-eye'), beforeMobileMove)
+    const stopped = await mobileCanvas.getAttribute('data-eye')
+    await phone.waitForTimeout(80)
+    assert.equal(await mobileCanvas.getAttribute('data-eye'), stopped)
+    assert.equal(await stick.evaluate(el => el.style.getPropertyValue('--stick-x')), '')
+
+    const readVector = async (attr) => (await mobileCanvas.getAttribute('data-' + attr)).split(',').map(Number)
+    const lookDirection = async () => new Vector3(0, 0, -1).applyQuaternion(new Quaternion().fromArray(await readVector('rotation')))
+    const eye = new Vector3().fromArray(await readVector('eye'))
+    const facing = await lookDirection()
+    await phone.getByRole('button', { name: 'Look left', exact: true }).tap()
+    const left = await lookDirection()
+    assert(facing.clone().cross(left).y > 0, 'Look left should yaw left')
+    assert(eye.distanceTo(new Vector3().fromArray(await readVector('eye'))) < 1e-6, 'Turning should keep the camera in place')
+    await phone.getByRole('button', { name: 'Look right', exact: true }).tap()
+    assert(left.clone().cross(await lookDirection()).y < 0, 'Look right should yaw right')
+    assert(eye.distanceTo(new Vector3().fromArray(await readVector('eye'))) < 1e-6, 'Turning should keep the camera in place')
     if (event === riverstage) await phone.getByRole('button', { name: 'Choose by seat number', exact: true }).tap()
     for (const seat of [a, b]) {
       if (event === friendly) {

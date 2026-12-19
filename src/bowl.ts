@@ -413,7 +413,7 @@ export function seating(group: T.Group, night: boolean, unavailableSeat = isSold
         }
         targets.push(target)
         add(batch, point, yaw, baseColor)
-        if (randomSeat() < 0.81)
+        if (solidSeats ? unavailableSeat(selection) : randomSeat() < 0.81)
           people.push({
             target,
             scale: 0.91 + randomSeat() * 0.15,
@@ -655,14 +655,14 @@ function spectators(people: Spectator[]) {
   const shorts = instances(group, new T.BoxGeometry(0.4, 0.21, 0.45), 1500)
   const parts = [far, farHeads, shirts, arms, heads, hair, shorts, ears, collar]
   const nearby = new Set<SeatTarget>()
-  function arrange(selected: P | null) {
+  function arrange(selected: P | null, booking = false) {
     nearby.clear()
     for (const m of parts) m.count = 0
     for (const { target, shirt, skin, scale } of people) {
       target.person = -1
       const { point, yaw } = target
       const distance = selected?.distanceToSquared(point) ?? Infinity
-      if (distance < 0.05) continue
+      if (!booking && distance < 0.05) continue
       const co = Math.cos(yaw),
         si = Math.sin(yaw)
       const local = (x: number, y: number, z: number) =>

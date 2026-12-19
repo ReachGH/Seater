@@ -4,7 +4,7 @@ import * as T from 'three'
 import { clamp, stands, span, position, rows, type Selection, type State } from './seats'
 import { sectionOutline, ticketOutlineColor } from './sectionOutline'
 import { createUnavailableMarker } from './unavailableMarker'
-import { moveOrbit, type MoveVenue } from './VenueMovement'
+import { moveOrbit, turnOrbit, type MoveVenue, type TurnVenue } from './VenueMovement'
 import SeatView, { type Sightline } from './SeatView'
 import { disposeGroup, selectedChairChecks, stadiumBackrest } from './chairs'
 import { architecture, plaza } from './architecture'
@@ -40,6 +40,7 @@ export type Controls = {
   resetZoom: () => void
   move: (direction: Direction, source: string, active: boolean) => void
   roam?: MoveVenue
+  turn?: TurnVenue
 }
 type Props = {
   state: State
@@ -198,9 +199,9 @@ function Scene({
   useLayoutEffect(() => {
     model.chairDetail(occupiedSeat)
     model.crowd.group.visible = state.crowd
-    if (state.crowd) model.crowd.arrange(occupiedSeat)
+    if (state.crowd) model.crowd.arrange(occupiedSeat, bookingPicker)
     invalidate()
-  }, [occupiedSeat, state.crowd, model, invalidate])
+  }, [occupiedSeat, state.crowd, model, invalidate, bookingPicker])
   useLayoutEffect(() => {
     model.highlight(free || booking ? null : selection)
     invalidate()
@@ -636,6 +637,11 @@ function Scene({
       clearHover()
       moveOrbit(pose.current, distance, right, up, forward, seconds)
       draw(true)
+    }, turn: (radians) => {
+      if (!booking || flight !== undefined) return
+      clearHover()
+      turnOrbit(pose.current, distance, radians)
+      draw()
     } }
     const pointers = new Map<number, T.Vector2>()
     const gap = () => {

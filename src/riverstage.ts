@@ -4,6 +4,8 @@ import { add, instances, random, Surface, texture, V } from './geometry'
 import { rowSeats, venues, type Seat } from './venues'
 import { riverPose, riverSeatCount, riverSections } from './riverLayout'
 import { gardens } from './riverGardens'
+import { audience, band } from './riverPeople'
+import type { SeaterEvent } from './catalog'
 
 // The haze and light pools share one transparent draw call. Only the static
 // sun casts a shadow, so adding lanterns doesn't add shadow passes.
@@ -313,5 +315,19 @@ export function buildRiverstage() {
     }
     return closest
   }
-  return { group, chairs, seats, blocks, pick }
+  let fans: T.Group | undefined
+  let musicians: T.Group | undefined
+  function showPeople(crowd: boolean, performers: boolean, event: SeaterEvent) {
+    if (crowd && !fans) {
+      fans = audience(seats, event)
+      group.add(fans)
+    }
+    if (performers && !musicians) {
+      musicians = band()
+      group.add(musicians)
+    }
+    if (fans) fans.visible = crowd
+    if (musicians) musicians.visible = performers
+  }
+  return { group, chairs, seats, blocks, pick, showPeople }
 }

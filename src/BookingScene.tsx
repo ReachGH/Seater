@@ -9,13 +9,15 @@ import { buildRiverstage } from './riverstage'
 import { lawnHeight } from './riverLayout'
 import { sectionOutlineColor, ticketOutlineColor } from './sectionOutline'
 import { createUnavailableMarker } from './unavailableMarker'
-import { moveOrbit, type MoveVenue } from './VenueMovement'
+import { moveOrbit, turnOrbit, type MoveVenue, type TurnVenue } from './VenueMovement'
 import SeatView, { type Sightline } from './SeatView'
 import { isUnavailable, keyOf, venues, type Seat } from './venues'
 
-export type VenueControls = { zoom: (factor: number) => void; reset: () => void; resetView: () => void; move: MoveVenue }
+export type VenueControls = { zoom: (factor: number) => void; reset: () => void; resetView: () => void; move: MoveVenue; turn: TurnVenue }
 type Props = {
   event: SeaterEvent
+  crowd: boolean
+  performers: boolean
   anchor: Seat
   focus: Seat | null
   sightline: Sightline | null
@@ -32,7 +34,7 @@ type Props = {
 const idle = () => false
 const noop = () => {}
 
-function StadiumPicker({ event, anchor, focus, sightline, seats, pose, controls, onZoom, onPick, onHover, onLost }: Props) {
+function StadiumPicker({ event, crowd, performers, anchor, focus, sightline, seats, pose, controls, onZoom, onPick, onHover, onLost }: Props) {
   const stadium = useRef<Controls | null>(null)
   const marker = useRef<HTMLButtonElement>(null)
   const preview = useRef<HTMLDivElement>(null)
@@ -56,22 +58,27 @@ function StadiumPicker({ event, anchor, focus, sightline, seats, pose, controls,
       reset: () => stadium.current?.resetZoom(),
       resetView: () => stadium.current?.reset(),
       move: (...movement) => stadium.current?.roam?.(...movement),
+      turn: (radians) => stadium.current?.turn?.(radians),
     }
     return () => { controls.current = null }
   }, [controls])
 
   return (
-    <Viewer state={{ ...anchor, view: 'overview', night: false, crowd: false, players: false }}
+    <Viewer state={{ ...anchor, view: 'overview', night: false, crowd, players: performers }}
       controls={stadium} marker={marker} preview={preview} ticketSeats={seats}
       inputLocked={idle} onMoving={noop} onZoomChange={onZoom} onSeat={onSeat} onPreview={onHover}
       booking={booking} />
   )
 }
 
-function RiverstagePicker({ event, focus, sightline, seats, selected, pose, controls, onZoom, onPick, onHover, onLost }: Props) {
+function RiverstagePicker({ event, crowd, performers, focus, sightline, seats, selected, pose, controls, onZoom, onPick, onHover, onLost }: Props) {
   const { gl, camera: sharedCamera, size, invalidate } = useThree()
   const camera = sharedCamera as T.PerspectiveCamera
   const model = useMemo(buildRiverstage, [])
+  useLayoutEffect(() => {
+    model.showPeople(crowd, performers, event)
+    invalidate()
+  }, [model, event, crowd, performers, invalidate])
   const callbacks = useRef({ onPick, onHover })
   useLayoutEffect(() => { callbacks.current = { onPick, onHover } }, [onPick, onHover])
   useEffect(() => () => disposeGroup(model.group), [model])
@@ -239,6 +246,12 @@ function RiverstagePicker({ event, focus, sightline, seats, selected, pose, cont
         if (flight !== undefined) return
         hover(null)
         moveOrbit(current, distance, right, up, forward, seconds)
+        render()
+      },
+      turn: (radians) => {
+        if (flight !== undefined) return
+        hover(null)
+        turnOrbit(current, distance, radians)
         render()
       },
     }
