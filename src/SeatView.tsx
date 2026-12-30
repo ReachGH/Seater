@@ -3,7 +3,14 @@ import { useLayoutEffect } from 'react'
 import * as T from 'three'
 import type { SeaterEvent } from './catalog'
 import { V } from './geometry'
-import { venues, type Seat } from './venues'
+import type { Seat } from './venues'
+import { position } from './seats'
+import { riverPose } from './riverLayout'
+
+const viewpoints = {
+  stadium: { pose: position, aim: V(0, 1.2, 0), eyeHeight: 1.21 },
+  riverstage: { pose: riverPose, aim: V(0, 2.85, -17.5), eyeHeight: 1.2 },
+}
 
 export type Sightline = { seat: Seat; showChair: boolean }
 
@@ -22,7 +29,7 @@ export default function SeatView({ venueId, seat, showChair, onLost }: Sightline
     invalidate()
   }, [camera, invalidate, size.width, size.height])
   useLayoutEffect(() => {
-    const venue = venues[venueId]
+    const venue = viewpoints[venueId]
     const { point, yaw } = venue.pose(seat)
     if (showChair) {
       const offset = V(0.8, 1.45, -1.45).applyAxisAngle(V(0, 1, 0), yaw)

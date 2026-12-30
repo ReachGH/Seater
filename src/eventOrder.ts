@@ -74,6 +74,11 @@ export function useEventOrder(event: SeaterEvent) {
     })
   }, [event])
 
+  const restriction = useCallback((seat: Seat) => {
+    const next = seatChange(event, order.draft, seat)
+    return 'problem' in next ? next.problem : undefined
+  }, [event, order.draft])
+
   function confirm() {
     const reference = 'ST-' + crypto.getRandomValues(new Uint32Array(1))[0].toString(16).padStart(8, '0').toUpperCase()
     setOrder((current) => current.receipt || !current.draft.length || !seatsTogether(venues[event.venue], current.draft)
@@ -88,10 +93,7 @@ export function useEventOrder(event: SeaterEvent) {
     together,
     total: seats.reduce((amount, seat) => amount + seatPrice(event, seat), 0),
     toggle,
-    restriction(seat: Seat) {
-      const next = seatChange(event, order.draft, seat)
-      return 'problem' in next ? next.problem : undefined
-    },
+    restriction,
     confirm,
     clear: () => setOrder((current) => current.receipt ? current : emptyOrder),
     reset: () => setOrder(emptyOrder),

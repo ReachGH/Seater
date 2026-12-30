@@ -1,13 +1,10 @@
-import { lazy, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ArrowRight, CalendarDays, MapPin } from 'lucide-react'
 import '@fontsource-variable/manrope'
 import { eventPath, events, firstEventId, money } from './catalog'
+import { loadScene } from './loadScene'
 import SiteHeader from './SiteHeader'
 import './seater.css'
-
-const EventPage = lazy(() => import('./EventPage'))
-const StadiumViewer = lazy(() => import('./StadiumViewer'))
 
 function Events() {
   return (
@@ -44,14 +41,20 @@ function Events() {
   )
 }
 
-function App() {
+async function loadPage() {
   const path = location.pathname.replace(/\/$/, '')
-  if (path === '/viewer') return <StadiumViewer />
+  if (path === '/viewer') {
+    const { default: StadiumViewer } = await import('./StadiumViewer')
+    return <StadiumViewer />
+  }
   if (!path) return <Events />
   const event = events.find((event) => eventPath(event) === path || (path === '/stadium' && event.id === firstEventId))
   if (event) {
     if (path === '/stadium') history.replaceState(null, '', eventPath(event) + location.search)
-    return <EventPage event={event} />
+    const page = import('./EventPage')
+    const scene = loadScene()
+    const { default: EventPage } = await page
+    return <EventPage event={event} scene={scene} />
   }
   return (
     <div className="seater">
@@ -64,8 +67,11 @@ function App() {
   )
 }
 
-createRoot(document.getElementById('root')!).render(
-  <Suspense fallback={<div className="seater route-loading" role="status">Loading Seater…</div>}>
-    <App />
-  </Suspense>,
-)
+const root = createRoot(document.getElementById('root')!)
+root.render(<div className="seater route-loading" role="status">Loading Seater…</div>)
+loadPage().then(page => root.render(page), error => {
+  console.error(error)
+  root.render(<div className="seater route-loading" role="alert">
+    <p>Couldn’t load this page. <a href={location.href}>Try again</a></p>
+  </div>)
+})

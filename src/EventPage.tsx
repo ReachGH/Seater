@@ -4,13 +4,14 @@ import {
   Shirt, List, Music, Plus, Ticket, Users, X,
 } from 'lucide-react'
 import { firstEventId, money, type SeaterEvent } from './catalog'
-import BookingScene, { type VenueControls } from './BookingScene'
+import type { VenueControls } from './BookingScene'
 import VenueMovement from './VenueMovement'
 import type { OrbitPose } from './Viewer'
 import { togetherNotice, useEventOrder } from './eventOrder'
 import SectionMap, { tierNames } from './SectionMap'
-import { rows, tiers } from './seats'
+import { rows, tiers } from './stadiumLayout'
 import { initialSeat, isUnavailable, keyOf, labelOf, rowSeats, seatPrice, validSeat, venues, type Seat, type Venue } from './venues'
+import type { SceneLoad } from './loadScene'
 
 type BookingScreen = { kind: 'review' } | { kind: 'preview'; seat: Seat }
 
@@ -42,17 +43,6 @@ function readScreen(event: SeaterEvent): BookingScreen | null {
   if (screen) return screen
   const { preview } = readStart(event)
   return preview ? { kind: 'preview', seat: preview } : null
-}
-
-function supports3D() {
-  try {
-    const context = document.createElement('canvas').getContext('webgl2')
-    if (!context) return false
-    context.getExtension('WEBGL_lose_context')?.loseContext()
-    return true
-  } catch {
-    return false
-  }
 }
 
 class ViewBoundary extends Component<{ children: ReactNode; onError: () => void }, { failed: boolean }> {
@@ -139,10 +129,17 @@ function SeatRows({ event, venue, order, preview, previewedSeat, onEmpty }: {
   )
 }
 
-export default function EventPage({ event }: { event: SeaterEvent }) {
+export default function EventPage({ event, scene }: { event: SeaterEvent; scene: SceneLoad }) {
   const order = useEventOrder(event)
   const [initial] = useState(() => readStart(event, order.seats.at(-1)).anchor)
-  const [has3D, setHas3D] = useState(supports3D)
+  const [has3D, setHas3D] = useState(!!scene)
+  const [BookingScene, setBookingScene] = useState<Awaited<SceneLoad>>(null)
+  useEffect(() => {
+    scene?.then(component => {
+      if (component) setBookingScene(() => component)
+      else setHas3D(false)
+    })
+  }, [scene])
   const [screen, setScreen] = useState(() => readScreen(event))
   const [anchor, setAnchor] = useState<Seat>(initial)
   const [focus, setFocus] = useState<Seat>(initial)
@@ -218,7 +215,6 @@ export default function EventPage({ event }: { event: SeaterEvent }) {
   const venue = venues[event.venue]
   const section = venue.sections.find(({ id }) => focus.stand === id)!
   const activeTier = event.venue === 'stadium' ? rows[focus.row - 1].tier : 0
-  const row = rowSeats(venue, focus.stand, focus.row)
   const latest = order.seats.at(-1)
   const ticketTier = latest && event.venue === 'stadium' ? rows[latest.row - 1].tier : 0
   const countLabel = order.seats.length === 1 ? '1 seat' : order.seats.length + ' seats'
@@ -277,9 +273,10 @@ export default function EventPage({ event }: { event: SeaterEvent }) {
     mapToggle.current?.focus({ preventScroll: true })
   }
 
-  function pick(seat: Seat, fromModel = false) {
-    if (order.receipt) return
-    const problem = order.restriction(seat)
+  const { receipt, restriction, toggle } = order
+  const pick = useCallback((seat: Seat, fromModel = false) => {
+    if (receipt) return
+    const problem = restriction(seat)
     if (problem) return setStatus(problem)
     if (fromModel) {
       setFocus(seat)
@@ -291,8 +288,9 @@ export default function EventPage({ event }: { event: SeaterEvent }) {
       }
     }
     setStatus('')
-    order.toggle(seat)
-  }
+    toggle(seat)
+  }, [receipt, restriction, toggle, cameraFocus, event.venue])
+  const pickFromModel = useCallback((seat: Seat) => pick(seat, true), [pick])
 
   function openScreen(next: BookingScreen) {
     history.pushState({ ...history.state, seater: { event: event.id, screen: next } }, '')
@@ -419,7 +417,7 @@ export default function EventPage({ event }: { event: SeaterEvent }) {
                 </label>
                 {rowPicker}
                 <div className="list-grid">
-                  <SeatButtons seats={row} event={event} venue={venue} order={order} pick={pick} />
+                  <SeatButtons seats={rowSeats(venue, focus.stand, focus.row)} event={event} venue={venue} order={order} pick={pick} />
                 </div>
                 <SeatKey />
               </div>
@@ -429,11 +427,13 @@ export default function EventPage({ event }: { event: SeaterEvent }) {
                 className={'seat-viewport ' + (previewing ? 'preview-viewport' : 'full-venue-viewport')}
                 aria-label={previewing ? '3D seat sightline' : 'Interactive 3D seat picker'}>
                 <ViewBoundary onError={unavailable3D}>
-                  <BookingScene event={event} anchor={anchor} focus={cameraFocus} seats={order.seats} selected={order.selected}
-                    crowd={crowd} performers={performers}
-                    pose={pickerPose} controls={venueControls} sightline={sightline}
-                    onPick={(seat) => pick(seat, true)}
-                    onHover={setHover} onZoom={setZoomed} onLost={unavailable3D} />
+                  {BookingScene ? (
+                    <BookingScene event={event} anchor={anchor} focus={cameraFocus} seats={order.seats} selected={order.selected}
+                      crowd={crowd} performers={performers}
+                      pose={pickerPose} controls={venueControls} sightline={sightline}
+                      onPick={pickFromModel}
+                      onHover={setHover} onZoom={setZoomed} onLost={unavailable3D} />
+                  ) : <div className="scene-loading" role="status">Loading 3D view…</div>}
                 </ViewBoundary>
                 {previewing && canReveal && (
                   <button className="seater-secondary show-glowing-seat" onClick={() => setRevealedSeat(showChair ? null : viewSeat)}>

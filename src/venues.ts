@@ -1,7 +1,6 @@
-import { Vector3 } from 'three'
 import { firstEventId, type SeaterEvent } from './catalog'
-import { riverPose, riverRowWidth, riverSections } from './riverLayout'
-import { count, position, rowCount, rows, seatBlock, stands, type Selection } from './seats'
+import { riverRowWidth, riverSections } from './riverSections'
+import { count, rowCount, rows, seatBlock, stands, type Selection } from './stadiumLayout'
 
 export type Seat = Selection
 export type VenueSection = { id: string; label: string; rows: number }
@@ -13,17 +12,11 @@ export const venues = {
     sections: stadiumSections,
     seatsInRow: count,
     seatBlock,
-    pose: position,
-    aim: new Vector3(0, 1.2, 0),
-    eyeHeight: 1.21,
   },
   riverstage: {
     sections: riverSections,
     seatsInRow: riverRowWidth,
     seatBlock: () => 0,
-    pose: riverPose,
-    aim: new Vector3(0, 2.85, -17.5),
-    eyeHeight: 1.2,
   },
 }
 

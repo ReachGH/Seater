@@ -6,12 +6,12 @@ import type { SeaterEvent } from './catalog'
 import { disposeGroup, riverstageBackrest, selectedChairChecks, selectedChairColor } from './chairs'
 import { V } from './geometry'
 import { buildRiverstage } from './riverstage'
-import { lawnHeight } from './riverLayout'
+import { lawnHeight, riverPose } from './riverLayout'
 import { sectionOutlineColor, ticketOutlineColor } from './sectionOutline'
 import { createUnavailableMarker } from './unavailableMarker'
-import { moveOrbit, turnOrbit, type MoveVenue, type TurnVenue } from './VenueMovement'
+import { moveOrbit, turnOrbit, type MoveVenue, type TurnVenue } from './orbit'
 import SeatView, { type Sightline } from './SeatView'
-import { isUnavailable, keyOf, venues, type Seat } from './venues'
+import { isUnavailable, keyOf, type Seat } from './venues'
 
 export type VenueControls = { zoom: (factor: number) => void; reset: () => void; resetView: () => void; move: MoveVenue; turn: TurnVenue }
 type Props = {
@@ -82,7 +82,7 @@ function RiverstagePicker({ event, crowd, performers, focus, sightline, seats, s
   const callbacks = useRef({ onPick, onHover })
   useLayoutEffect(() => { callbacks.current = { onPick, onHover } }, [onPick, onHover])
   useEffect(() => () => disposeGroup(model.group), [model])
-  const ticketChecks = useMemo(() => selectedChairChecks(seats.map(venues.riverstage.pose), riverstageBackrest), [seats])
+  const ticketChecks = useMemo(() => selectedChairChecks(seats.map(riverPose), riverstageBackrest), [seats])
   useEffect(() => () => disposeGroup(ticketChecks), [ticketChecks])
   const unavailableMarker = useMemo(createUnavailableMarker, [])
   useEffect(() => () => unavailableMarker.dispose(), [unavailableMarker])
@@ -173,7 +173,7 @@ function RiverstagePicker({ event, crowd, performers, focus, sightline, seats, s
       if (hovered === seat) return
       hovered = seat
       const taken = !!seat && isUnavailable(event, seat)
-      if (taken) unavailableMarker.show(venues.riverstage.pose(seat), camera as T.PerspectiveCamera, size.height)
+      if (taken) unavailableMarker.show(riverPose(seat), camera as T.PerspectiveCamera, size.height)
       else unavailableMarker.hide()
       canvas.classList.toggle('picking', !!seat)
       canvas.classList.toggle('seat-unavailable', taken)

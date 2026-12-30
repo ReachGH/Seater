@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
-import { rowCount, rows, span } from './seats'
+import { rowCount, rows, span } from './stadiumLayout'
 import { venues } from './venues'
-import { riverSections } from './riverLayout'
+import { riverSections } from './riverSections'
 import type { SeaterEvent } from './catalog'
 
 function point(angle: number, depth: number) {

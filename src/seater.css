@@ -160,6 +160,7 @@
   background: radial-gradient(ellipse at 50% 35%, #f3f4ff, #e3e6f7 80%);
   overflow: hidden; isolation: isolate;
 }
+.scene-loading { display: grid; height: 100%; place-items: center; color: var(--muted); }
 .seat-viewport canvas { display: block; touch-action: none; cursor: grab; }
 .seat-viewport canvas.picking { cursor: pointer; }
 .seat-viewport canvas:active { cursor: grabbing; }

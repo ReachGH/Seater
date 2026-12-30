@@ -288,14 +288,19 @@ export function seating(group: T.Group, night: boolean, unavailableSeat = isSold
   profile.lineTo(0.13, 0.43)
   profile.lineTo(-0.24, 0.43)
   profile.closePath()
-  const distant = solidSeats
-    ? new T.ExtrudeGeometry(profile, { depth: 0.44, bevelEnabled: false }).rotateY(-Math.PI / 2).translate(0.22, 0, 0)
-    : mergeVertices(panels.geometry())
+  const distant = mergeVertices(solidSeats
+    ? new T.ExtrudeGeometry(profile, { depth: 0.44, bevelEnabled: false })
+        .rotateY(-Math.PI / 2).translate(0.22, 0, 0).deleteAttribute('uv')
+    : panels.geometry())
+  const chairMatrix = new T.Matrix4()
+  const paletteColors = new Map<string, T.Color>()
   const batches = new Map<string, T.InstancedMesh>()
   for (const stand of stands) {
     let capacity = 0
     for (let row = 1; row <= rowCount(stand); row++) capacity += count(stand, row)
-    batches.set(stand, instances(group, distant, capacity))
+    const batch = instances(group, distant, capacity)
+    batch.boundingBox = new T.Box3()
+    batches.set(stand, batch)
   }
 
   const detailRadius = 7.5
@@ -399,21 +404,29 @@ export function seating(group: T.Group, night: boolean, unavailableSeat = isSold
         const w = randomSeat()
         const palette = tier === 0 ? lower : tier === 1 ? middle : upper
         const shade = tier === 0 ? (w > 0.96 ? 4 : Math.floor(w * 4)) : Math.floor(w * palette.length)
-        const baseColor = unavailableSeat(selection) ? unavailable : palette[shade]
+        const sold = unavailableSeat(selection)
+        const baseColor = sold ? unavailable : palette[shade]
         const target = {
           baseColor,
           selection,
           point,
           yaw,
-          center: point.clone().add(V(0, 0.62, 0)),
+          center: V(point.x, point.y + 0.62, point.z),
           batch,
           index: batch.count,
           detail: -1,
           person: -1,
         }
         targets.push(target)
-        add(batch, point, yaw, baseColor)
-        if (solidSeats ? unavailableSeat(selection) : randomSeat() < 0.81)
+        let tint = paletteColors.get(baseColor)
+        if (!tint) {
+          tint = new T.Color(baseColor)
+          paletteColors.set(baseColor, tint)
+        }
+        batch.setMatrixAt(batch.count, chairMatrix.makeRotationY(yaw).setPosition(point))
+        batch.setColorAt(batch.count++, tint)
+        batch.boundingBox!.expandByPoint(point)
+        if (solidSeats ? sold : randomSeat() < 0.81)
           people.push({
             target,
             scale: 0.91 + randomSeat() * 0.15,
@@ -444,8 +457,11 @@ export function seating(group: T.Group, night: boolean, unavailableSeat = isSold
       }
     }
   })
-  // Calculate permanent bounds before any instances are hidden.
-  for (const batch of batches.values()) batch.computeBoundingSphere()
+  // Pad by the largest chair extent instead of transforming every instance
+  // a second time to compute culling bounds.
+  for (const batch of batches.values()) {
+    batch.boundingSphere = batch.boundingBox!.expandByScalar(1).getBoundingSphere(new T.Sphere())
+  }
   // The end promenades sit immediately below the scoreboards.
   const last = rows.at(-1)!
   arcs(2, (a, b, n) => {
@@ -492,7 +508,18 @@ export function seating(group: T.Group, night: boolean, unavailableSeat = isSold
   }
   const railings = rails.mesh(group, false)
   const terraces = concrete.mesh(group, false)
-  const crowd = spectators(people)
+  const crowdGroup = new T.Group()
+  let spectatorsModel: ReturnType<typeof spectators> | undefined
+  const crowd = {
+    group: crowdGroup,
+    arrange(eye: P | null, booking: boolean) {
+      if (!spectatorsModel) {
+        spectatorsModel = spectators(people)
+        crowdGroup.add(spectatorsModel.group)
+      }
+      spectatorsModel.arrange(eye, booking)
+    },
+  }
   const hidden: { mesh: T.InstancedMesh; index: number; matrix: T.Matrix4 }[] = []
   const zero = new T.Matrix4().makeScale(0, 0, 0)
   function update(mesh: T.InstancedMesh, index: number, matrix: T.Matrix4) {
@@ -530,7 +557,7 @@ export function seating(group: T.Group, night: boolean, unavailableSeat = isSold
     updateHalo()
     if (target.detail >= 0) hide(detailed, target.detail)
     else hide(target.batch, target.index)
-    if (crowd.group.visible) crowd.clearSeat(target, hide)
+    if (crowd.group.visible) spectatorsModel?.clearSeat(target, hide)
     halo.position.copy(target.point)
     halo.rotation.y = target.yaw
   }

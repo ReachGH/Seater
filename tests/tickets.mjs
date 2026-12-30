@@ -517,6 +517,10 @@ try {
 
   const fallback = await browser.newPage()
   watch(fallback)
+  const rendererRequests = []
+  fallback.on('request', request => {
+    if (/\/assets\/(three|Viewer|BookingScene)-.*\.js$/.test(request.url())) rendererRequests.push(request.url())
+  })
   await fallback.addInitScript(() => {
     const original = HTMLCanvasElement.prototype.getContext
     HTMLCanvasElement.prototype.getContext = function (kind, options) {
@@ -528,6 +532,7 @@ try {
   await fallback.getByRole('button', { name: 'Centre · Row 3 · Seat 5 · AUD $52', exact: true }).press('Enter')
   await fallback.getByRole('button', { name: 'Review order' }).click()
   assert.equal(await fallback.locator('.review-total strong').innerText(), 'AUD $52')
+  assert.deepEqual(rendererRequests, [], 'List-only checkout should skip the 3D renderer')
   assert.deepEqual(errors, [])
   console.log('Full-venue picking, seat list selection, desktop and touch checkout, previews, legacy links and list fallback passed')
 } finally {
