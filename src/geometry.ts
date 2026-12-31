@@ -2,6 +2,21 @@ import * as T from 'three'
 import { TAU } from './seats'
 export const V = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z)
 export type P = T.Vector3
+
+export function pickNearTouch<Result>(
+  pick: (x: number, y: number) => Result | null | undefined,
+  x: number,
+  y: number,
+) {
+  const direct = pick(x, y)
+  if (direct) return direct
+  // Also test the seats just beside a tap that lands in a gap.
+  for (const [dx, dy] of [[-7, 0], [7, 0], [0, -7], [0, 7]]) {
+    const nearby = pick(x + dx, y + dy)
+    if (nearby) return nearby
+  }
+  return null
+}
 export function random(seed: number) {
   return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
 }

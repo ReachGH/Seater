@@ -2,15 +2,16 @@ import { Canvas, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
 import * as T from 'three'
 import Viewer, { panOrbit, type Controls, type OrbitPose } from './Viewer'
-import type { SeaterEvent } from './catalog'
+import { isNightEvent, type SeaterEvent } from './catalog'
 import { disposeGroup, riverstageBackrest, selectedChairChecks, selectedChairColor } from './chairs'
-import { V } from './geometry'
-import { buildRiverstage } from './riverstage'
-import { lawnHeight, riverPose } from './riverLayout'
+import { pickNearTouch, V } from './geometry'
+import { buildSeatedVenue } from './riverstage'
+import { lawnHeight } from './riverLayout'
 import { sectionOutlineColor, ticketOutlineColor } from './sectionOutline'
 import { createUnavailableMarker } from './unavailableMarker'
 import { moveOrbit, turnOrbit, type MoveVenue, type TurnVenue } from './orbit'
 import SeatView, { type Sightline } from './SeatView'
+import SeatTarget from './SeatTarget'
 import { isUnavailable, keyOf, type Seat } from './venues'
 
 export type VenueControls = { zoom: (factor: number) => void; reset: () => void; resetView: () => void; move: MoveVenue; turn: TurnVenue }
@@ -20,6 +21,7 @@ type Props = {
   performers: boolean
   anchor: Seat
   focus: Seat | null
+  inspectedSeat: Seat | null
   sightline: Sightline | null
   seats: Seat[]
   selected: ReadonlySet<string>
@@ -34,7 +36,7 @@ type Props = {
 const idle = () => false
 const noop = () => {}
 
-function StadiumPicker({ event, crowd, performers, anchor, focus, sightline, seats, pose, controls, onZoom, onPick, onHover, onLost }: Props) {
+function StadiumPicker({ event, crowd, performers, anchor, focus, inspectedSeat, sightline, seats, pose, controls, onZoom, onPick, onHover, onLost }: Props) {
   const stadium = useRef<Controls | null>(null)
   const marker = useRef<HTMLButtonElement>(null)
   const preview = useRef<HTMLDivElement>(null)
@@ -64,25 +66,29 @@ function StadiumPicker({ event, crowd, performers, anchor, focus, sightline, sea
   }, [controls])
 
   return (
-    <Viewer state={{ ...anchor, view: 'overview', night: false, crowd, players: performers }}
+    <Viewer state={{ ...anchor, view: 'overview', night: isNightEvent(event), crowd, players: performers }}
       controls={stadium} marker={marker} preview={preview} ticketSeats={seats}
       inputLocked={idle} onMoving={noop} onZoomChange={onZoom} onSeat={onSeat} onPreview={onHover}
-      booking={booking} />
+      booking={booking} inspectedSeat={inspectedSeat} />
   )
 }
 
-function RiverstagePicker({ event, crowd, performers, focus, sightline, seats, selected, pose, controls, onZoom, onPick, onHover, onLost }: Props) {
+function SeatedPicker({ event, crowd, performers, focus, inspectedSeat, sightline, seats, selected, pose, controls, onZoom, onPick, onHover, onLost }: Props) {
   const { gl, camera: sharedCamera, size, invalidate } = useThree()
   const camera = sharedCamera as T.PerspectiveCamera
-  const model = useMemo(buildRiverstage, [])
+  const night = isNightEvent(event)
+  const arena = event.venue === 'gccec'
+  const horizon = arena ? '#10101b' : night ? '#243752' : '#d7e8ed'
+  const model = useMemo(() => buildSeatedVenue(night, horizon, arena), [night, horizon, arena])
   useLayoutEffect(() => {
+    if (model.interior) model.interior.visible = !!sightline
     model.showPeople(crowd, performers, event)
     invalidate()
-  }, [model, event, crowd, performers, invalidate])
+  }, [model, event, crowd, performers, invalidate, sightline])
   const callbacks = useRef({ onPick, onHover })
   useLayoutEffect(() => { callbacks.current = { onPick, onHover } }, [onPick, onHover])
   useEffect(() => () => disposeGroup(model.group), [model])
-  const ticketChecks = useMemo(() => selectedChairChecks(seats.map(riverPose), riverstageBackrest), [seats])
+  const ticketChecks = useMemo(() => selectedChairChecks(seats.map(model.pose), riverstageBackrest), [seats, model])
   useEffect(() => () => disposeGroup(ticketChecks), [ticketChecks])
   const unavailableMarker = useMemo(createUnavailableMarker, [])
   useEffect(() => () => unavailableMarker.dispose(), [unavailableMarker])
@@ -95,47 +101,53 @@ function RiverstagePicker({ event, crowd, performers, focus, sightline, seats, s
     }
     const color = new T.Color()
     for (const [index, seat] of model.seats.entries()) {
-      color.set(selected.has(keyOf(seat)) ? selectedChairColor : isUnavailable(event, seat) ? '#666973'
+      if (selected.has(keyOf(seat))) color.copy(selectedChairColor).multiplyScalar(night ? 2.5 : 1)
+      else if (arena && (sightline || (!isUnavailable(event,seat) && seat.stand !== section))) {
+        const upper = seat.stand.endsWith('A')
+        color.set('#e02733').multiplyScalar((upper ? 0.86 : 1.15) - seat.row * 0.024)
+      } else color.set(isUnavailable(event, seat) ? '#666973'
         : !sightline && seat.stand === section ? '#93d8ff' : seat.stand.includes('-') ? '#4884bb' : '#f5fbff')
       model.chairs.setColorAt(index, color)
     }
     model.chairs.instanceColor!.needsUpdate = true
     invalidate()
-  }, [event, model, selected, section, ticketSection, invalidate, sightline])
+  }, [event, model, selected, section, ticketSection, invalidate, night, sightline, arena])
 
   useLayoutEffect(() => {
     if (sightline) return
     const canvas = gl.domElement
     camera.fov = 53
-    camera.near = 0.08
+    camera.near = arena && !focus ? 0.35 : 0.08
     camera.updateProjectionMatrix()
     const portrait = size.width < size.height
-    const yaw = focus || portrait ? 0 : 0.18
-    const pitch = focus ? 1.05 : portrait ? 0.61 : 0.54
+    const yaw = focus || portrait || arena ? 0 : 0.18
+    const pitch = focus ? 1.05 : arena ? 0.93 : portrait ? 0.61 : 0.54
     const current = pose.current ?? { yaw, pitch, zoom: 1 }
     const previousEye = camera.position.clone()
     const previousRotation = camera.quaternion.clone()
     pose.current = current
     const bounds = focus && model.blocks.get(focus.stand)!.bounds
-    const centre = bounds ? bounds.getCenter(V()) : V(0, 4.5, 5)
+    const centre = bounds ? bounds.getCenter(V()) : arena ? V(0, 3.8, 3) : V(0, 4.5, 5)
     const ray = new T.Raycaster()
     const point = new T.Vector2()
     const pointers = new Map<number, T.Vector2>()
     let press: T.Vector2 | undefined
     let hovered: Seat | null = null
     let flight: number | undefined
-    const aspect = Math.max(0.45, size.width / Math.max(size.height, 1))
+    const aspect = Math.max(arena ? 0.25 : 0.45, size.width / Math.max(size.height, 1))
     const extent = bounds?.getSize(V())
     const distance = extent ? Math.max(extent.z * 1.48, extent.x * 1.2 / aspect + 3)
-      : Math.max(49, 44 / aspect + 13)
+      : arena ? Math.max(78, 83 / aspect + 16) : Math.max(49, 44 / aspect + 13)
     function render() {
       const target = centre.clone()
       if (current.offset) target.add(current.offset)
       camera.position.setFromSphericalCoords(distance / current.zoom, Math.PI / 2 - current.pitch, current.yaw).add(target)
       const eye = camera.position
-      const floor = eye.z < -102 ? Math.min(5, (-eye.z - 102) * 6 / 13) : lawnHeight(eye.z)
-      const allowed = V(T.MathUtils.clamp(eye.x, -105, 105), T.MathUtils.clamp(eye.y, floor + 0.85, 135),
-        T.MathUtils.clamp(eye.z, -115, 145))
+      const floor = arena ? 0 : eye.z < -102 ? Math.min(5, (-eye.z - 102) * 6 / 13) : lawnHeight(eye.z)
+      // Keep the whole bowl centred even when a narrow phone needs a high overview.
+      const limit = arena ? Math.max(145, distance / 0.7 + 10) : 145
+      const allowed = V(T.MathUtils.clamp(eye.x, -105, 105), T.MathUtils.clamp(eye.y, floor + 0.85, limit - 10),
+        T.MathUtils.clamp(eye.z, -115, limit))
       if (!allowed.equals(eye)) {
         current.offset ??= V()
         const correction = allowed.sub(eye)
@@ -173,7 +185,7 @@ function RiverstagePicker({ event, crowd, performers, focus, sightline, seats, s
       if (hovered === seat) return
       hovered = seat
       const taken = !!seat && isUnavailable(event, seat)
-      if (taken) unavailableMarker.show(riverPose(seat), camera as T.PerspectiveCamera, size.height)
+      if (taken) unavailableMarker.show(model.pose(seat), camera as T.PerspectiveCamera, size.height)
       else unavailableMarker.hide()
       canvas.classList.toggle('picking', !!seat)
       canvas.classList.toggle('seat-unavailable', taken)
@@ -220,7 +232,7 @@ function RiverstagePicker({ event, crowd, performers, focus, sightline, seats, s
     function end(e: PointerEvent) {
       if (press && pointers.has(e.pointerId) && e.type === 'pointerup' &&
           Math.hypot(e.clientX - press.x, e.clientY - press.y) < 6) {
-        const seat = hit(e.clientX, e.clientY)
+        const seat = e.pointerType === 'touch' ? pickNearTouch(hit, e.clientX, e.clientY) : hit(e.clientX, e.clientY)
         if (seat) {
           if (isUnavailable(event, seat)) hover(seat)
           callbacks.current.onPick(seat)
@@ -300,22 +312,25 @@ function RiverstagePicker({ event, crowd, performers, focus, sightline, seats, s
       canvas.removeEventListener('pointerleave', leave)
       canvas.removeEventListener('webglcontextlost', onLost)
     }
-  }, [camera, controls, event, focus, sightline, gl, invalidate, model, onLost, onZoom, pose, size, unavailableMarker])
+  }, [arena, camera, controls, event, focus, sightline, gl, invalidate, model, onLost, onZoom, pose, size, unavailableMarker])
 
   return (
     <>
-      <color attach="background" args={['#d7e8ed']} />
-      <fog attach="fog" args={['#d7e8ed', 84, 245]} />
-      <hemisphereLight args={['#e1ecff', '#b7aa94', 1.65]} />
-      <directionalLight castShadow position={[-22, 32, 16]} intensity={2.1}
+      <color attach="background" args={[horizon]} />
+      {!arena && <fog attach="fog" args={[horizon, 84, 245]} />}
+      <hemisphereLight args={arena ? ['#d5d6ff','#675b7b',1.14] : night ? ['#acc4ff', '#84718f', 0.95] : ['#e1ecff', '#b7aa94', 1.65]} />
+      <directionalLight castShadow={!night && !arena} position={[-22, 32, 16]}
+        color={night ? '#bbcfff' : '#fff9eb'} intensity={arena ? 1.58 : night ? 0.46 : 2.1}
         shadow-autoUpdate={false} shadow-needsUpdate
         shadow-mapSize-width={2048} shadow-mapSize-height={2048}
         shadow-camera-left={-36} shadow-camera-right={36} shadow-camera-top={36}
         shadow-camera-bottom={-36} shadow-camera-far={100} shadow-normalBias={0.035} />
+      {arena && <directionalLight color="#a4acff" intensity={0.78} position={[0, 8, -22]} />}
       <primitive object={model.group} />
       <primitive object={ticketChecks} />
       <primitive object={unavailableMarker.marker} />
-      {sightline && <SeatView venueId="riverstage" {...sightline} onLost={onLost} />}
+      {inspectedSeat && <SeatTarget point={model.pose(inspectedSeat).point} />}
+      {sightline && <SeatView venueId={event.venue} {...sightline} onLost={onLost} />}
     </>
   )
 }
@@ -325,7 +340,7 @@ export default function BookingScene(props: Props) {
   return (
     <Canvas shadows frameloop="demand" dpr={[1, 1.5]} camera={{ fov: 53, near: 0.08, far: 420 }}
       gl={{ antialias: true, toneMapping: T.NoToneMapping }}>
-      <RiverstagePicker {...props} />
+      <SeatedPicker {...props} />
     </Canvas>
   )
 }

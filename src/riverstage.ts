@@ -1,3 +1,6 @@
+import { arenaHall, graduates } from './arena'
+import { arenaChair, arenaOutline, arenaPose } from './arenaBowl'
+import { arenaSections } from './arenaSections'
 import * as T from 'three'
 import { chairGeometry } from './chairs'
 import { add, instances, random, Surface, texture, V } from './geometry'
@@ -241,11 +244,11 @@ function pavilion(group: T.Group) {
 }
 
 
-function blockOutline(section: typeof riverSections[number], group: T.Group) {
+function blockOutline(section: { id: string; width: number; rows: number }, group: T.Group, pose: typeof riverPose) {
   const boundary = new Surface()
   const bounds = new T.Box3()
   const point = (row: number, seat: number) => {
-    const { point } = riverPose({ stand: section.id, row, seat })
+    const { point } = pose({ stand: section.id, row, seat })
     point.y += 0.08
     bounds.expandByPoint(point)
     return point
@@ -265,29 +268,43 @@ function blockOutline(section: typeof riverSections[number], group: T.Group) {
   return { outline, bounds }
 }
 
-export function buildRiverstage() {
+export function buildSeatedVenue(night: boolean, horizon: string, arena: boolean) {
   const group = new T.Group()
-  gardens(group)
-  pavilion(group)
-  const venue = venues.riverstage
-  const chairs = instances(group, chairGeometry(), riverSeatCount, true)
+  const pose = arena ? arenaPose : riverPose
+  const sections = arena ? arenaSections : riverSections
+  const interior = arena ? arenaHall(group) : null
+  if (!arena) {
+    gardens(group, night, horizon)
+    pavilion(group)
+  }
+  if (!arena && night) {
+    for (const side of [-1, 1]) {
+      const light = new T.SpotLight(side < 0 ? '#ffcdb4' : '#c2b7ff', 250, 26, 0.7, 0.72)
+      light.position.set(side * 7, 8.4, -10.8)
+      light.target.position.set(side * 3, 1, -17)
+      group.add(light, light.target)
+    }
+  }
+  const venue = arena ? venues.gccec : venues.riverstage
+  const seatCount = arena ? arenaSections.flatMap(s => s.widths).reduce((n, w) => n + w, 0) : riverSeatCount
+  const chairs = instances(group, arena ? arenaChair() : chairGeometry(), seatCount, true)
   chairs.castShadow = true
   const seats: Seat[] = []
   const blocks = new Map<string, ReturnType<typeof blockOutline>>()
   const runs: { bounds: T.Box3; start: number; end: number }[] = []
-  for (const section of riverSections) {
-    blocks.set(section.id, blockOutline(section, group))
+  for (const section of sections) {
+    blocks.set(section.id, arena ? arenaOutline(section.id,group) : blockOutline(section, group, pose))
     for (let row = 1; row <= section.rows; row++) {
       const bounds = new T.Box3()
       const start = seats.length
       for (const seat of rowSeats(venue, section.id, row)) {
-        const { point, yaw } = riverPose(seat)
+        const { point, yaw } = pose(seat)
         seats.push(seat)
         add(chairs, point, yaw, '#fff')
         bounds.expandByPoint(point)
       }
       bounds.expandByScalar(0.36)
-      bounds.max.y += 0.4
+      bounds.max.y += arena ? 0.5 : 0.4
       runs.push({ bounds, start, end: seats.length })
     }
   }
@@ -319,15 +336,15 @@ export function buildRiverstage() {
   let musicians: T.Group | undefined
   function showPeople(crowd: boolean, performers: boolean, event: SeaterEvent) {
     if (crowd && !fans) {
-      fans = audience(seats, event)
+      fans = audience(seats, event, pose)
       group.add(fans)
     }
     if (performers && !musicians) {
-      musicians = band()
+      musicians = arena ? graduates() : band()
       group.add(musicians)
     }
     if (fans) fans.visible = crowd
     if (musicians) musicians.visible = performers
   }
-  return { group, chairs, seats, blocks, pick, showPeople }
+  return { group, chairs, seats, blocks, pick, showPeople, pose, interior }
 }

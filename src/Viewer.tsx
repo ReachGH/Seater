@@ -4,6 +4,7 @@ import * as T from 'three'
 import { clamp, stands, span, position, rows, type Selection, type State } from './seats'
 import { sectionOutline, ticketOutlineColor } from './sectionOutline'
 import { createUnavailableMarker } from './unavailableMarker'
+import SeatTarget from './SeatTarget'
 import { moveOrbit, turnOrbit, type MoveVenue, type TurnVenue } from './orbit'
 import SeatView, { type Sightline } from './SeatView'
 import { disposeGroup, selectedChairChecks, stadiumBackrest } from './chairs'
@@ -11,7 +12,7 @@ import { architecture, plaza } from './architecture'
 import { stadiumCollision } from './stadiumCollision'
 import { seating } from './bowl'
 import { field, match } from './field'
-import { texture, V } from './geometry'
+import { pickNearTouch, texture, V } from './geometry'
 
 const movementKeys = {
   w: 'forward',
@@ -49,6 +50,7 @@ type Props = {
   preview: RefObject<HTMLDivElement | null>
   inputLocked: () => boolean
   ticketSeats: Selection[]
+  inspectedSeat?: Selection | null
   onMoving: (moving: boolean) => void
   onZoomChange: (zoomed: boolean) => void
   onPreview: (selection: Selection | null) => void
@@ -134,15 +136,15 @@ function build(night: boolean, unavailable?: (seat: Selection) => boolean) {
   const { shell, frame, lamps } = architecture(group, night)
   field(group, night)
   const { crowd, pick, highlight, chairDetail, labelEdges, markTickets, markSection, terraces, railings, runs } = seating(group, night, unavailable, !!unavailable)
-  const permittedTravel = stadiumCollision([...deck, shell, frame, lamps, terraces, railings], runs)
+  const { permittedTravel, slide } = stadiumCollision([...deck, shell, frame, lamps, terraces, railings], runs)
   const players = match()
   const lastSeatMarker = createLastSeatMarker()
   group.add(crowd.group, players.group, lastSeatMarker)
-  return { group, crowd, players, sun, shell, permittedTravel, pick, highlight, chairDetail, labelEdges, lastSeatMarker, markTickets, markSection }
+  return { group, crowd, players, sun, shell, permittedTravel, slide, pick, highlight, chairDetail, labelEdges, lastSeatMarker, markTickets, markSection }
 }
 
 function Scene({
-  state, controls, marker, preview, inputLocked, ticketSeats, onMoving, onZoomChange, onSeat, onPreview, booking,
+  state, controls, marker, preview, inputLocked, ticketSeats, inspectedSeat, onMoving, onZoomChange, onSeat, onPreview, booking,
 }: Props) {
   const { gl, camera, size, invalidate, setDpr } = useThree()
   const cam = camera as T.PerspectiveCamera
@@ -306,11 +308,11 @@ function Scene({
     const anchor = new T.Vector3()
     const edge = new T.Vector3()
     const upAxis = V(0, 1, 0)
-    function hit(e: PointerEvent) {
+    function hit(x: number, y: number) {
       const rect = canvas.getBoundingClientRect()
       pointer.set(
-        (2 * (e.clientX - rect.left)) / rect.width - 1,
-        1 - (2 * (e.clientY - rect.top)) / rect.height,
+        (2 * (x - rect.left)) / rect.width - 1,
+        1 - (2 * (y - rect.top)) / rect.height,
       )
       return model.pick(pointer, cam, model.shell, sectionPose ? 'seat' : view)
     }
@@ -337,7 +339,7 @@ function Scene({
       onSeat(target, clicked)
     }
     function hover(e: PointerEvent) {
-      const seat = hit(e)
+      const seat = hit(e.clientX, e.clientY)
       if (!seat) return clearHover()
       const target = seat.selection
       if (target === hovered) return
@@ -391,7 +393,8 @@ function Scene({
     const near = firstPerson || sectionPose ? 0.075 : booking ? 0.2 : 3
     const offsetX = firstPerson ? 0 : overviewX
     const offsetY = firstPerson ? 0 : overviewY
-    const { permittedTravel } = model
+    const { permittedTravel, slide } = model
+    const allowed = V()
     function resolveDestination() {
       const { yaw, pitch, zoom } = pose.current
       if (firstPerson) {
@@ -439,12 +442,11 @@ function Scene({
       stopFlight()
       resolveDestination()
       if (checkCollision && (booking || free)) {
-        const fraction = permittedTravel(cam.position, destination.position)
-        if (fraction < 1) {
-          const allowed = cam.position.clone().lerp(destination.position, fraction)
+        slide(cam.position, destination.position, allowed)
+        if (allowed.distanceToSquared(destination.position) > 1e-12) {
           if (free) freeEye.current.copy(allowed)
           else {
-            // Move the orbit target with the stopped camera so the next input starts here.
+            // Keep the orbit target aligned with the collision-adjusted eye.
             pose.current.offset ??= V()
             pose.current.offset.add(allowed.clone().sub(destination.position))
           }
@@ -693,7 +695,9 @@ function Scene({
         e.type === 'pointerup' &&
         Math.hypot(e.clientX - press.x, e.clientY - press.y) < 5
       ) {
-        const target = hit(e)?.selection
+        const target = (booking && e.pointerType === 'touch'
+          ? pickNearTouch(hit, e.clientX, e.clientY)
+          : hit(e.clientX, e.clientY))?.selection
         if (target) {
           if (booking?.unavailable(target)) hover(e)
           choose(target, true)
@@ -781,11 +785,13 @@ function Scene({
     sightline,
   ])
   return <>
+    {booking && <color attach="background" args={[night ? '#14243d' : '#93c7ef']} />}
     <primitive object={model.group} />
     {outline && <primitive object={outline.group} visible={!sightline && !focusHasTickets} />}
     {ticketOutline && <primitive object={ticketOutline.group} visible={!sightline} />}
     {ticketChecks && <primitive object={ticketChecks} />}
     {unavailableMarker && <primitive object={unavailableMarker.marker} />}
+    {inspectedSeat && <SeatTarget point={position(inspectedSeat).point} />}
     {sightline && booking && <SeatView venueId="stadium" {...sightline} onLost={booking.onLost} />}
   </>
 }

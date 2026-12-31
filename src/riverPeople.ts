@@ -48,13 +48,13 @@ function figures(count: number, segments: number) {
   return { group, figure }
 }
 
-export function audience(seats: Seat[], event: SeaterEvent) {
+export function audience(seats: Seat[], event: SeaterEvent, pose = riverPose) {
   const occupied = seats.filter(seat => isUnavailable(event, seat))
   const { group, figure } = figures(occupied.length, 6)
   const rand = random(741)
   const pick = (colors: string[]) => colors[Math.floor(rand() * colors.length)]
   for (const seat of occupied) {
-    const { point, yaw } = riverPose(seat)
+    const { point, yaw } = pose(seat)
     const { local, shape, limb, body, arm } = figure(point, yaw + Math.PI, pick(skins), pick(hairstyles), pick(shirts))
     const hip = 0.50 + rand() * 0.055
     body(hip)

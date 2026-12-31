@@ -1,21 +1,20 @@
-export const firstEventId = 'cambodia-thailand'
+export const stadiumEvent = {
+  id: 'phnom-penh-derby',
+  name: 'Phnom Penh Derby',
+  category: 'Football',
+  date: 'Sat 30 Jan 2027',
+  time: '1:00 pm',
+  venue: 'stadium',
+  place: 'Morodok Techo National Stadium',
+  city: 'Phnom Penh',
+  currency: 'USD',
+  from: 12,
+  cover: '/stadium-pitch.webp',
+  defaultSection: 'b1',
+  seed: 3,
+} as const
 
 export const events = [
-  {
-    id: firstEventId,
-    name: 'Cambodia vs Thailand',
-    category: 'Football',
-    date: 'Sat 16 Jan 2027',
-    time: '7:00 pm',
-    venue: 'stadium',
-    place: 'Morodok Techo National Stadium',
-    city: 'Phnom Penh',
-    currency: 'USD',
-    from: 12,
-    cover: '/stadium-exterior.webp',
-    defaultSection: 'b1',
-    seed: 0,
-  },
   {
     id: 'late-night-live',
     name: 'Late Night Live',
@@ -31,24 +30,32 @@ export const events = [
     defaultSection: 'centre',
     seed: 5,
   },
+  stadiumEvent,
   {
-    id: 'phnom-penh-derby',
-    name: 'Phnom Penh Derby',
-    category: 'Football',
-    date: 'Sat 30 Jan 2027',
-    time: '7:00 pm',
-    venue: 'stadium',
-    place: 'Morodok Techo National Stadium',
-    city: 'Phnom Penh',
-    currency: 'USD',
-    from: 12,
-    cover: '/stadium-pitch.webp',
-    defaultSection: 'b1',
-    seed: 3,
+    id: 'griffith-university-graduation',
+    name: 'Griffith University Graduation',
+    category: 'Graduation · Demo guest tickets',
+    date: 'Tue 20 Jul 2027',
+    time: '10:00 am',
+    venue: 'gccec',
+    place: 'Gold Coast Convention and Exhibition Centre',
+    city: 'Broadbeach',
+    currency: 'AUD',
+    from: 25,
+    cover: '/griffith-graduation.jpg',
+    defaultSection: '23',
+    seed: 11,
   },
 ] as const
 
 export type SeaterEvent = (typeof events)[number]
+
+export function isNightEvent({ time }: { time: string }) {
+  const start = /^(\d{1,2}):[0-5]\d\s*(am|pm)$/i.exec(time)
+  if (!start) return false
+  const hour = Number(start[1]) % 12 + (start[2].toLowerCase() === 'pm' ? 12 : 0)
+  return hour < 6 || hour >= 18
+}
 
 export function eventPath(event: SeaterEvent) {
   return '/events/' + event.id

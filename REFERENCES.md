@@ -1,3 +1,23 @@
+# Griffith University Graduation at GCCEC
+
+Review the [seating overview](captures/griffith-arena.jpg), [upper rear view from 23A](public/griffith-graduation.jpg) and [mobile view from 17A](captures/griffith-mobile.jpg).
+
+The centre’s [ICA conference photographs, pages 3–5](https://www.gccec.com.au/wp-content/uploads/2025/02/GCCEC-ICA-VideoCaseStudy-2024.pdf#page=3) show the dark overhead grid, amber step lights, metal guardrails, entry portals, illuminated curtains and timber stage. The graduation scene adapts that production design. The roof and upper walls are cut away in the picker and visible in guest previews.
+
+The [GCCEC dimensions table](https://www.gccec.com.au/wp-content/uploads/2023/10/GCCEC_Dimensions_and_Capacities.pdf#page=1) gives a 52.4 × 44 m flat floor and a 14 m ceiling. The model places the upper tiers outside that floor, giving an estimated 80 × 72 m overall footprint. The [arena plan](https://www.gccec.com.au/assets/pdf/GCCEC_FloorPlan_Arena.pdf) shows the angled corners, cross aisle and section numbers. It lists 3,595 seats above the aisle and 1,661 below.
+
+The demo covers the nine closed upper sections behind the stage with fitted blackout cloth. It skips drawing the 1,177 seats beneath the covers. The 2,418 remaining upper seats and 1,185 lower seats give 3,603 guest seats in 30 sections, plus 720 graduate chairs on the floor. The lower banks at the stage end are retracted. The row sizes and seating configuration are estimates for this demo.
+
+| Reference | Details used |
+| --- | --- |
+| [GCCEC wide conference view](https://www.gccec.com.au/wp-content/uploads/2023/11/GCCEC-Banner-Conference.webp) | Retractable stands, aisle rails, suspended speakers and blue light on the curtains |
+| [GCCEC arena tour photograph](https://www.gccec.com.au/wp-content/uploads/2023/10/360ArenaThumbnail.jpg) | Three screens, central aisle and blue chairs on the flat floor |
+| [Concert panorama](https://media.panedia.com/00562262/00562262-still2.jpg) from the [GCCEC virtual tour](https://www.gccec.com.au/360-virtual-tour-arena/) | Scale of the stage and the wraparound tiers |
+| [GCCEC arena photograph](https://www.gccec.com.au/wp-content/uploads/2023/08/page-title-full-arena.webp) | Red seats, dark tiers and metal rails |
+| [Griffith graduation photograph](https://news.griffith.edu.au/wp-content/uploads/2022/12/group_shot_soc-1.jpg) | Academic dress |
+
+Griffith lists [Gold Coast ceremonies on 20–21 July 2027](https://student.griffith.edu.au/my-study/graduation/conferral-dates). The 10 am start, AUD 25 price, stage, seat locations, available sections and sightlines are illustrative. The [event cover](public/griffith-graduation.jpg) is a render from the demo.
+
 # Morodok Techo photo comparison
 
 These photographs show the completed stadium. The model uses the visible structure and colours as a guide. Each review image is a capture of the viewer. The photographs remain on their publishers’ sites.

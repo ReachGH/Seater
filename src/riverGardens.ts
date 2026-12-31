@@ -4,15 +4,23 @@ import { lawnHeight } from './riverLayout'
 
 const ground = (x: number, z: number) => V(x, lawnHeight(z) - 0.02, z)
 
-function sky(group: T.Group) {
+function sky(group: T.Group, night: boolean, horizon: string) {
   const randomCloud = random(458)
   const map = texture(2048, 512, ctx => {
     const gradient = ctx.createLinearGradient(0, 0, 0, 256)
-    gradient.addColorStop(0, '#387abb')
-    gradient.addColorStop(0.67, '#87bde7')
-    gradient.addColorStop(1, '#d7e8ed')
+    gradient.addColorStop(0, night ? '#060a19' : '#387abb')
+    gradient.addColorStop(0.67, night ? '#111e36' : '#87bde7')
+    gradient.addColorStop(1, horizon)
     ctx.fillStyle = gradient
     ctx.fillRect(0, 0, 2048, 512)
+    if (night) {
+      for (let i = 0; i < 420; i++) {
+        ctx.fillStyle = `rgba(212, 228, 255, ${0.18 + randomCloud() * 0.56})`
+        const size = 0.5 + randomCloud() * 1.25
+        ctx.fillRect(randomCloud() * 2048, randomCloud() * 210, size, size)
+      }
+      return
+    }
     for (let i = 0; i < 27; i++) {
       const x = randomCloud() * 2048
       const y = 130 + randomCloud() * 109
@@ -38,7 +46,7 @@ function sky(group: T.Group) {
   group.add(dome)
 }
 
-function landscape(group: T.Group) {
+function landscape(group: T.Group, night: boolean) {
   const land = new Surface()
   const paths = new Surface()
   // All surfaces continue past the far fog distance, including when roaming
@@ -116,7 +124,8 @@ function landscape(group: T.Group) {
   })
   ripples.wrapS = ripples.wrapT = T.RepeatWrapping
   ripples.repeat.set(42, 1)
-  const river = new T.Mesh(new T.PlaneGeometry(840, 71), new T.MeshBasicMaterial({ map: ripples }))
+  const river = new T.Mesh(new T.PlaneGeometry(840, 71),
+    new T.MeshBasicMaterial({ map: ripples, color: night ? '#5475a4' : '#ffffff' }))
   river.rotation.x = -Math.PI / 2
   river.position.set(0, -0.78, -68.5)
   group.add(river)
@@ -317,9 +326,9 @@ function concertSite(group: T.Group) {
   site.mesh(group)
 }
 
-export function gardens(group: T.Group) {
-  sky(group)
-  landscape(group)
+export function gardens(group: T.Group, night: boolean, horizon: string) {
+  sky(group, night, horizon)
+  landscape(group, night)
   plantTrees(group)
   concertSite(group)
 }

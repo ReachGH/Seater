@@ -1,15 +1,13 @@
 import { useRef } from 'react'
 import { ArrowRight, Check, Eye, Minus, Plus, Ticket, X } from 'lucide-react'
 import type { Selection } from './seats'
-import { events, firstEventId } from './catalog'
+import { stadiumEvent } from './catalog'
 import { togetherNotice, useEventOrder } from './eventOrder'
 import { eventName, eventTime, isSold, seatKey, seatLabel, seatPrice } from './ticketing'
 import './tickets.css'
 
-const friendly = events.find((event) => event.id === firstEventId)!
-
 export function useTicketOrder() {
-  const order = useEventOrder(friendly)
+  const order = useEventOrder(stadiumEvent)
   return { ...order, booking: order.receipt, toggleSeat: order.toggle }
 }
 

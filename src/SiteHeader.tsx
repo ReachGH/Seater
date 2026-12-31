@@ -5,7 +5,6 @@ export default function SiteHeader() {
     <header className="seater-header">
       <div className="site-width masthead">
         <a className="wordmark" href="/"><span><Armchair aria-hidden="true" /></span>Seater</a>
-        <span className="demo-label">Booking demo</span>
       </div>
     </header>
   )

@@ -43,13 +43,19 @@ export function stadiumCollision(surfaces: Mesh[], runs: Run[]) {
     return distance
   }
 
-  return function permittedTravel(from: Vector3, to: Vector3) {
+  function permittedTravel(from: Vector3, to: Vector3, contactNormal?: Vector3) {
     const length = from.distanceTo(to)
     if (!length) return 1
     ray.origin.copy(from)
     ray.direction.subVectors(to, from).normalize()
     let limit = length
-    if (ray.direction.y < 0) limit = Math.min(limit, (from.y - radius) / -ray.direction.y)
+    if (ray.direction.y < 0) {
+      const floorLimit = Math.max(0, (from.y - radius) / -ray.direction.y)
+      if (floorLimit < limit) {
+        limit = floorLimit
+        contactNormal?.set(0, 1, 0)
+      }
+    }
     if (limit <= 0) return 0
     bounds.makeEmpty().expandByPoint(from).expandByPoint(ray.at(limit, point))
     for (const { box, vertices, start, end } of batches) {
@@ -58,7 +64,11 @@ export function stadiumCollision(surfaces: Mesh[], runs: Run[]) {
         triangle.a.fromBufferAttribute(vertices, i)
         triangle.b.fromBufferAttribute(vertices, i + 1)
         triangle.c.fromBufferAttribute(vertices, i + 2)
-        limit = limitTriangle(limit)
+        const hit = limitTriangle(limit)
+        if (hit < limit) {
+          limit = hit
+          contactNormal?.copy(normal).normalize()
+        }
         if (!limit) return 0
       }
     }
@@ -67,10 +77,37 @@ export function stadiumCollision(surfaces: Mesh[], runs: Run[]) {
       for (const seat of seats) {
         chair.center.copy(seat.center)
         if (normal.subVectors(from, chair.center).dot(ray.direction) >= 0) continue
-        if (chair.containsPoint(from)) return 0
-        if (ray.intersectSphere(chair, point)) limit = Math.min(limit, from.distanceTo(point))
+        const startsInside = chair.containsPoint(from)
+        if (!startsInside && !ray.intersectSphere(chair, point)) continue
+        const hit = startsInside ? 0 : from.distanceTo(point)
+        if (hit < limit) {
+          limit = hit
+          contactNormal?.subVectors(startsInside ? from : point, chair.center).normalize()
+          if (!limit) return 0
+        }
       }
     }
     return limit / length
   }
+
+  const remaining = new Vector3()
+  const next = new Vector3()
+  const contactNormal = new Vector3()
+
+  function slide(from: Vector3, to: Vector3, result: Vector3) {
+    remaining.subVectors(to, from)
+    result.copy(from)
+    // Sweep again along the contact plane so sliding cannot cross a second surface.
+    for (let contact = 0; contact < 4 && remaining.lengthSq() > 1e-12; contact++) {
+      next.copy(result).add(remaining)
+      const fraction = permittedTravel(result, next, contactNormal)
+      result.addScaledVector(remaining, fraction)
+      if (fraction === 1) break
+      remaining.multiplyScalar(1 - fraction)
+      remaining.addScaledVector(contactNormal, -Math.min(0, remaining.dot(contactNormal)))
+    }
+    return result
+  }
+
+  return { permittedTravel, slide }
 }

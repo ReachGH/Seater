@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import { ArrowRight, CalendarDays, MapPin } from 'lucide-react'
 import '@fontsource-variable/manrope'
-import { eventPath, events, firstEventId, money } from './catalog'
+import { eventPath, events, money, stadiumEvent } from './catalog'
 import { loadScene } from './loadScene'
 import SiteHeader from './SiteHeader'
 import './seater.css'
@@ -13,7 +13,7 @@ function Events() {
       <main className="site-width events-page">
         <div className="events-heading">
           <h1>Find your seat.</h1>
-          <p>Pick your seats in 3D and see the view before you book.</p>
+          <p>Choose your seats and preview the view in 3D before you book.</p>
         </div>
         <section aria-label="Demo events" className="event-grid">
           {events.map((event) => (
@@ -24,8 +24,8 @@ function Events() {
               <div className="event-details">
                 <p className="event-category">{event.category}</p>
                 <h2>{event.name}</h2>
-                <p><CalendarDays aria-hidden="true" /> {event.date} <span>·</span> {event.time}</p>
-                <p><MapPin aria-hidden="true" /> {event.place}, {event.city}</p>
+                <p><CalendarDays aria-hidden="true" color="#3523bd"/> {event.date}, {event.time}</p>
+                <p><MapPin aria-hidden="true" color="#3523bd" /> {event.place}, {event.city}</p>
                 <div className="event-card-footer">
                   <div><small>From</small><strong>{money(event, event.from)}</strong></div>
                   <a className="seater-primary" href={eventPath(event)} aria-label={'Choose seats for ' + event.name}>
@@ -48,7 +48,7 @@ async function loadPage() {
     return <StadiumViewer />
   }
   if (!path) return <Events />
-  const event = events.find((event) => eventPath(event) === path || (path === '/stadium' && event.id === firstEventId))
+  const event = path === '/stadium' ? stadiumEvent : events.find((event) => eventPath(event) === path)
   if (event) {
     if (path === '/stadium') history.replaceState(null, '', eventPath(event) + location.search)
     const page = import('./EventPage')

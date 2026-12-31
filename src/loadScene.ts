@@ -1,5 +1,7 @@
 import { memo } from 'react'
 
+export const mobileBookingQuery = '(max-width: 770px), (max-width: 960px) and (max-height: 460px)'
+
 function supports3D() {
   try {
     const context = document.createElement('canvas').getContext('webgl2')

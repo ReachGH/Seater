@@ -11,7 +11,7 @@ npm ci
 npm run dev
 ```
 
-Open the local URL printed by Vite and choose an event. Select a section on the 2D map for a closer 3D view. On phones, open the map with **Sections**. Click or tap chairs in 3D, or use the numbered seats for your current row. **Full venue** zooms back out. **Seat list** shows the whole row, and **Preview seat view** shows the pitch or stage from a selected seat. **Review order** shows the seats and total.
+Open the local URL printed by Vite and choose an event. On phones, tap a seating block in the 3D venue or choose **Sections**. The pin marks the seat you’re inspecting. Use **Row** and the arrows to adjust your choice, then tap **Add seat**. **Seat list** gives you a numbered picker. **Seat view** shows the view from a selected seat, and **Review order** shows the seats and total. Drafts and confirmed demo tickets stay available when you browse other events in the same tab.
 
 Seats in one booking must be consecutive in the same row and on the same side of any aisle. Add or remove seats at either end of the group, or clear the selection to choose a different group.
 
@@ -41,7 +41,7 @@ npm run build
 npm run preview
 ```
 
-For Cloudflare Pages, use the project root, build command `npm run build`, and output directory `dist`. The site uses the [Pages SPA fallback](https://developers.cloudflare.com/pages/configuration/serving-pages/#single-page-application-spa-rendering) for direct event URLs. Older `/stadium` links open the Cambodia vs Thailand event and carry forward valid seat coordinates. Keep the build root free of a custom `404.html` to preserve that behavior.
+For Cloudflare Pages, use the project root, build command `npm run build`, and output directory `dist`. The site uses the [Pages SPA fallback](https://developers.cloudflare.com/pages/configuration/serving-pages/#single-page-application-spa-rendering) for direct event URLs. Older `/stadium` links open Phnom Penh Derby and carry forward valid seat coordinates. Keep the build root free of a custom `404.html` to preserve that behavior.
 
 ## Browser checks
 

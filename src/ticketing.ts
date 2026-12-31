@@ -1,7 +1,9 @@
 import { rows, type Selection } from './seats'
+import { stadiumEvent } from './catalog'
+import { isUnavailable } from './venues'
 
-export const eventName = 'Cambodia vs Thailand'
-export const eventTime = 'Sat 16 Jan 2027 · 7:00 pm'
+export const eventName = stadiumEvent.name
+export const eventTime = stadiumEvent.date + ' \u00b7 ' + stadiumEvent.time
 
 export function seatKey({ stand, row, seat }: Selection) {
   return `${stand}.${row}.${seat}`
@@ -15,6 +17,6 @@ export function seatPrice({ row }: Selection) {
   return [25, 18, 12][rows[row - 1].tier]
 }
 
-export function isSold({ seat, row }: Selection) {
-  return (seat + row) % 7 === 0
+export function isSold(seat: Selection) {
+  return isUnavailable(stadiumEvent, seat)
 }

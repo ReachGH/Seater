@@ -1,3 +1,4 @@
+import { arenaPose } from './arenaBowl'
 import { useThree } from '@react-three/fiber'
 import { useLayoutEffect } from 'react'
 import * as T from 'three'
@@ -8,6 +9,7 @@ import { position } from './seats'
 import { riverPose } from './riverLayout'
 
 const viewpoints = {
+  gccec: { pose: arenaPose, aim: V(0, 3.6, -15.5), eyeHeight: 1.2 },
   stadium: { pose: position, aim: V(0, 1.2, 0), eyeHeight: 1.21 },
   riverstage: { pose: riverPose, aim: V(0, 2.85, -17.5), eyeHeight: 1.2 },
 }
@@ -72,5 +74,5 @@ export default function SeatView({ venueId, seat, showChair, onLost }: Sightline
       canvas.removeEventListener('webglcontextlost', onLost)
     }
   }, [camera, gl, invalidate, onLost, seat, showChair, venueId])
-  return venueId === 'riverstage' ? null : <color attach="background" args={['#93c7ef']} />
+  return null
 }
